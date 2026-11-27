@@ -1,0 +1,86 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp || val is int;
+    }
+
+    // Deny everything by default outside explicit owner-scoped collections.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && isNonEmptyString(request.resource.data.displayName, 120)
+        && request.resource.data.email is string;
+      allow delete: if isOwner(userId);
+
+      match /academicYears/{yearId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.name, 80)
+          && request.resource.data.startYear is int
+          && request.resource.data.endYear is int
+          && request.resource.data.isArchived is bool;
+
+        match /semesters/{semesterId} {
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId)
+            && isNonEmptyString(request.resource.data.name, 80)
+            && request.resource.data.academicYearId == yearId
+            && request.resource.data.semesterNumber is int
+            && request.resource.data.isArchived is bool;
+        }
+      }
+
+      match /subjects/{subjectId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.name, 100)
+          && isNonEmptyString(request.resource.data.semesterId, 120)
+          && isNonEmptyString(request.resource.data.academicYearId, 120);
+      }
+
+      match /resources/{resourceId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.title, 240)
+          && isNonEmptyString(request.resource.data.resourceType, 32)
+          && request.resource.data.isFavorite is bool
+          && request.resource.data.tags is list
+          && request.resource.data.tags.size() <= 30
+          && (request.resource.data.fileSize == null || request.resource.data.fileSize <= 52428800)
+          && isValidTimestamp(request.resource.data.updatedAt);
+      }
+
+      match /tags/{tagId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.name, 60);
+      }
+
+      match /tasks/{taskId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isNonEmptyString(request.resource.data.title, 200)
+          && isNonEmptyString(request.resource.data.subjectId, 120)
+          && request.resource.data.completed is bool;
+      }
+    }
+  }
+}

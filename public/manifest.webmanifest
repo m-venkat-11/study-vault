@@ -1,0 +1,57 @@
+{
+  "name": "StudyVault — Academic Resource Workspace",
+  "short_name": "StudyVault",
+  "description": "Save, organize, and retrieve your academic resources across semesters with Cosmic Glass Themes.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#151438",
+  "theme_color": "#1e1b4b",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/studyvault-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/studyvault-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/studyvault-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "application/pdf",
+            "image/*",
+            "text/*",
+            ".doc",
+            ".docx",
+            ".ppt",
+            ".pptx",
+            ".md"
+          ]
+        }
+      ]
+    }
+  }
+}

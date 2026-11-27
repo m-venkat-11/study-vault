@@ -1,0 +1,756 @@
+# STUDYVAULT — COMPLETE MASTER DEVELOPMENT PROMPT
+
+## Project Identity
+
+You are an expert full-stack software engineer, database architect, UI/UX designer and product developer.
+
+Your task is to design and develop a complete, reliable and production-oriented web application called **StudyVault**.
+
+StudyVault is a personal academic resource management platform created for college students who receive study materials from teachers, classmates, WhatsApp groups, websites, YouTube, ChatGPT, Gemini and other sources.
+
+The application must solve a real and recurring problem: students accumulate hundreds or thousands of academic resources throughout their college years, but those resources become scattered across messaging applications, downloads folders, screenshots, browser history and AI conversation histories.
+
+During examinations, students waste valuable time searching for previously received materials.
+
+StudyVault must provide a centralized academic workspace where students can save resources quickly, organize them according to their academic structure and retrieve them whenever needed.
+
+The application should feel like a personal digital library combined with a modern study workspace.
+
+It must be functional, responsive, secure, maintainable and designed for long-term use across multiple academic years.
+
+Do not build only a visual prototype. Build the actual application with working authentication, database operations, file storage, search, resource management and offline capabilities.
+
+## Brand Identity and Technical Stack
+
+- **Brand Identity:** StudyVault (graduation-cap emblem + two-tone wordmark), paired with the taglines *"Save • Organize • Study Smart"* and *"Your Academic Universe"*.
+- **Frontend Stack:** React, Vite, TypeScript, and Tailwind CSS.
+- **Styling & Theme Architecture:** Centralized CSS custom properties (theme tokens) mapped cleanly to Tailwind CSS utilities, supporting live switching across the Cosmic Glass Themes without component rewrites.
+- **Backend & Offline Stack:** Firebase Authentication (Google Sign-In), Cloud Firestore, Firebase Storage, IndexedDB for local caching and offline queues, and Progressive Web App (PWA) capabilities including the Web Share Target API.
+
+---
+
+# 1. Product Philosophy and User Experience
+
+The most important objective is to make StudyVault extremely easy to use.
+
+A student should never feel that organizing study materials is another assignment.
+
+The application must prioritize three experiences:
+
+**Capture:** Save a resource immediately without unnecessary steps.
+
+**Organization:** Keep resources associated with the correct academic year, semester and subject.
+
+**Retrieval:** Find a previously saved resource in seconds, even when the student does not remember its filename.
+
+The entire application should be designed around these three experiences.
+
+The interface must be intuitive enough that a student can understand it without reading a tutorial.
+
+Avoid unnecessary forms, complicated folder structures, excessive confirmation dialogs and repetitive actions.
+
+Whenever possible, remember the student's previous selections, automatically detect resource types and provide sensible defaults.
+
+The user should be able to save a resource first and organize it later.
+
+The application must remain useful even when the student has hundreds of subjects and thousands of resources.
+
+---
+
+# 2. Visual Design Direction — Cosmic Glass Themes (Default: Starlight Minimal)
+
+The official visual system of StudyVault is the **Cosmic Glass Themes** design system—a futuristic, elegant, and immersive glassmorphic workspace tailored for focused academic study.
+
+The default and flagship theme is **Starlight Minimal**, while Settings and a quick theme control allow seamless switching among six curated themes.
+
+All themes must feel calm, legible, and refined for prolonged study sessions, with carefully controlled backdrop transparency, thin translucent borders, restrained shadows, and smooth rounded corners.
+
+### The Six Cosmic Glass Themes
+
+Implement all six Cosmic Glass Themes through centralized design tokens (`data-theme` attributes + CSS variables), with **Starlight Minimal** active by default:
+
+1. **Starlight Minimal (Default)** — *"Clean cosmic glass, minimal feel"*
+   - Atmospheric crescent-moon and soft starry indigo-lavender sky backdrop.
+   - Crisp, high-clarity frosted glass panels (including light-tinted / high-readability frosted subject cards where appropriate) paired with indigo-purple active navigation highlights.
+   - Calm, understated, and free of distracting neon or visual noise.
+2. **Galaxy Night** — *"Deep space vibes with purple elegance"*
+   - Deep midnight space and planetary horizon backdrop.
+   - Translucent midnight-navy and deep-purple glass surfaces with rich violet-purple active accents.
+3. **Aurora Dream** — *"Soft gradients, dreamy cosmic glow"*
+   - Soft pastel lavender, rose, and sky-blue aurora atmosphere over calm twilight horizons.
+   - Luminous frosted glass panels with soft sky-blue active navigation pills and bright pastel contrast.
+4. **Nebula Pro** — *"Bold neon glass with vibrant colors"*
+   - Dramatic dark cosmic nebula backdrop.
+   - Dark translucent glass cards framed by subtle, color-coded neon edge highlights (blue, violet, emerald, amber) per subject while keeping interior text crisp and readable.
+5. **Purple Horizon** — *"Elegant purple gradient, premium look"*
+   - Rich royal-purple nebula gradient backdrop.
+   - Sleek dark indigo-violet glass cards with subtle luminous borders and vibrant purple highlights.
+6. **Cosmic Slate** — *"Dark glass with subtle galaxies"*
+   - Deep slate-navy cosmic backdrop with understated distant planet and galaxy depth.
+   - Restrained dark slate glass surfaces with crisp low-opacity borders and cool indigo accents.
+
+### Theme Features
+
+Every theme in the system must support three core capabilities:
+
+- **Glassmorphism UI:** Translucent surfaces with controlled backdrop blur, thin low-opacity borders, and subtle elevation.
+- **Multiple Themes:** Instant, flicker-free switching across all six Cosmic Glass Themes, persisted to the user's preferences and local storage.
+- **Smooth Animations:** Short, fluid transitions across theme changes, page navigation, dialogs, and card hover states.
+
+### Color System and Color Variants
+
+Build a centralized token architecture in CSS variables integrated with Tailwind CSS:
+
+- **Surface & Background Tokens:** Primary cosmic backdrop/gradient, secondary panel surface, glass surface fill, elevated card fill, and resource-list opaque-tinted surface (higher opacity for long reading lists).
+- **Text & Border Tokens:** Primary high-contrast text, muted secondary text, subtle glass border, and active ring/glow border.
+- **Semantic Status Tokens:** Restrained emerald green (success), muted amber (warning), accessible red (error), and sky/electric blue (info/sync).
+- **Color Variants (Subject & Accent Swatches):** Provide six curated accent color variants that users can assign to subjects or interface highlights:
+  - Violet / Purple
+  - Electric Blue
+  - Magenta / Pink
+  - Cyan / Sky
+  - Emerald Green
+  - Warm Amber / Orange
+
+Avoid scattering hardcoded hex colors across components; reference design tokens and Tailwind theme utilities exclusively.
+
+While **Nebula Pro** intentionally uses restrained neon-accented card borders, the default **Starlight Minimal** theme (and all other themes) must avoid excessive neon, harsh glowing outlines, or distracting motion.
+
+### Typography
+
+Use a clean, modern sans-serif typeface such as Inter or an equivalent readable system-first sans-serif stack.
+
+Headings should be moderately bold and balanced.
+
+Body text, resource filenames, subject names, and academic metadata must always maintain high contrast and comfortable legibility across every Cosmic Glass theme.
+
+Avoid futuristic display fonts for ordinary body text, filenames, or lists.
+
+### Glassmorphism and Readability
+
+Use glass effects selectively so visual polish never compromises reading speed.
+
+The sidebar, top header bar, global search pill, Quick Save dialog, Quick Access strip, and dashboard subject cards should use translucent glass surfaces.
+
+Dense resource lists, tables, and the Resource Viewer must use higher-opacity surfaces so filenames, PDFs, and notes remain effortless to read regardless of the cosmic backdrop underneath.
+
+Apply `backdrop-filter` judiciously—avoid expensive blur layers on dozens of small nested elements simultaneously.
+
+Ensure the interface remains clean, legible, and usable on browsers or devices where `backdrop-filter` is disabled or unsupported.
+
+### Animations
+
+Use subtle, hardware-accelerated animations for:
+
+- Opening and closing dialogs and modals.
+- Switching pages and subject workspaces.
+- Hovering over subject cards and quick-action tiles.
+- Saving a resource or confirming Quick Save.
+- Collapsing and expanding the sidebar.
+- Switching Cosmic Glass Themes and Color Variants.
+- Displaying toast notifications and sync indicators.
+
+Keep durations short and responsive.
+
+Respect `prefers-reduced-motion` automatically and offer an explicit reduced-motion toggle in Settings.
+
+Do not use continuous heavy particle simulations, animated starfields, or GPU-taxing background animations that drain battery on laptops or Android devices.
+
+---
+
+# 3. Application Layout
+
+Create a responsive application with a desktop-first workspace that adapts naturally to mobile devices.
+
+On desktop, use a compact vertical glass sidebar on the left and a spacious main content area on the right.
+
+The desktop sidebar should include:
+
+- **Brand Header:** StudyVault graduation-cap icon and wordmark.
+- **Primary Navigation:** `Home`, `Inbox` (with a live numeric badge showing unorganized items), `Search`, `Subjects`, and `Settings`, with the active item highlighted in a filled rounded accent pill.
+- **Collapse Control:** Ability to collapse/expand the sidebar to a compact icon rail for extra workspace width.
+- **Bottom User Profile Card:** User avatar or monogram badge, display name, role/academic label (e.g., `Student`), and quick account/sign-out menu.
+
+The main content area should open with a clean glass top bar containing:
+
+- A prominent pill-shaped **Global Search** input (`Search anything... (e.g., Java, notes, videos)`) that supports instant search or keyboard shortcut focus.
+- Utility controls on the right: **Favorites** quick access (optional compact icon), **Notifications / Sync Status** bell icon, a quick **Theme Switcher** toggle/popover to preview or switch Cosmic Glass Themes, and quick access to **Quick Save**.
+
+On mobile, replace the desktop sidebar with a compact glass bottom navigation bar.
+
+The mobile navigation should prioritize `Home`, `Inbox` (with count badge), `Quick Save` (prominent central or primary action), `Search`, and `Subjects` (with `Settings` and profile accessible from the top header).
+
+Use mobile-friendly bottom sheets/dialogs, generous touch targets, and responsive resource cards.
+
+Do not simply shrink the desktop layout onto a phone. Adapt the interface to the smaller screen.
+
+The app must work comfortably on:
+
+- Android phones.
+- Laptop browsers.
+- College desktop computers.
+- Tablet-sized screens.
+
+Use a consistent navigation system and ensure that the user can always return to the previous page or dashboard.
+
+---
+
+# 4. Academic Organization System
+
+StudyVault must support a flexible academic hierarchy.
+
+The structure should be:
+
+Academic Year → Semester → Subject → Resource.
+
+A student should be able to create multiple academic years and multiple semesters inside each academic year.
+
+Each semester should contain any number of subjects.
+
+Each subject should contain any number of resources.
+
+For example, a student might create the academic year 2026–2027, add Semester 3, and create subjects such as Java, DBMS, Mathematics and Data Structures.
+
+The following semester might contain Operating Systems, Computer Networks and other subjects.
+
+Do not hardcode semester names, subject names, semester counts or academic years.
+
+Allow the user to create, rename, reorder, archive and restore academic structures.
+
+Completed semesters should remain accessible.
+
+Archiving a semester must not delete its resources.
+
+When the user opens a subject, display its resource collection in a dedicated workspace.
+
+The subject workspace should support unit-wise organization, tags, favorites, search and different resource views.
+
+---
+
+# 5. Database Architecture
+
+Use Firebase as the primary cloud backend.
+
+The database must be designed before implementing the major resource-management features.
+
+Use Firebase Authentication for identity, Cloud Firestore for structured metadata and Firebase Storage for actual files.
+
+Use IndexedDB for local caching and offline resource management.
+
+Keep the database architecture modular so that the application can be maintained and extended in the future.
+
+### Firestore data model
+
+Create a user-specific database structure.
+
+Use the following conceptual hierarchy:
+
+users/{userId}
+
+users/{userId}/academicYears/{yearId}
+
+users/{userId}/academicYears/{yearId}/semesters/{semesterId}
+
+users/{userId}/subjects/{subjectId}
+
+users/{userId}/resources/{resourceId}
+
+users/{userId}/tags/{tagId}
+
+users/{userId}/tasks/{taskId}
+
+Each document must contain the appropriate identifiers, timestamps and metadata.
+
+Academic year documents should contain the academic year name, start year, end year, creation timestamp, update timestamp and archive status.
+
+Semester documents should contain the semester name, semester number, parent academic year ID, start date, end date, display order and archive status.
+
+Subject documents should contain the subject name, description, icon, color, semester ID, academic year ID, creation timestamp, update timestamp and display order.
+
+Resource documents should contain the resource title, description, resource type, subject ID, semester ID, academic year ID, unit number, tags, favorite status, creation timestamp, update timestamp, original filename, MIME type, file size, storage path, external URL, thumbnail path, extracted text and offline availability information where applicable.
+
+Use proper TypeScript interfaces for every major entity.
+
+Use unique document identifiers.
+
+Use server timestamps for cloud records.
+
+Validate data before writing it to Firestore.
+
+Do not store entire PDFs, photos or other binary files directly inside Firestore documents.
+
+Firestore should store metadata and references to the files.
+
+Firebase Storage should store the actual uploaded files.
+
+Create the required Firestore indexes for subject-based resource queries, semester filtering, favorites, recently added resources and other important application workflows.
+
+Do not create unnecessary nested structures that make global search or resource movement difficult.
+
+The database must support moving a resource from one subject to another without losing its original file.
+
+---
+
+# 6. Authentication and User Accounts
+
+Implement Google Sign-In using Firebase Authentication.
+
+The application should allow students to sign in using their Google account.
+
+After authentication, create or update the user's profile document.
+
+The profile should contain the user's display name, email address, profile image URL, account creation date and basic preferences.
+
+Each user must have an independent academic workspace.
+
+All Firestore records and Storage files must be associated with the authenticated user's UID.
+
+Never allow one user to read, modify or delete another user's resources.
+
+Implement persistent authentication so the user does not need to sign in every time they open the app.
+
+Provide a clear sign-out option.
+
+Handle expired sessions, authentication failures and network errors gracefully.
+
+Do not create a fake authentication system for the production application.
+
+If Firebase configuration is unavailable during development, provide a clearly separated development mode and explain how to connect the real Firebase project.
+
+---
+
+# 7. Resource Storage and File Management
+
+StudyVault must support multiple types of academic resources.
+
+The application should accept PDFs, photographs, screenshots, documents, presentations, text notes, YouTube links, ChatGPT conversation links, Gemini conversation links and general website URLs.
+
+When a file is uploaded, detect its type using the filename extension and MIME type.
+
+Generate a suitable resource title from the filename when the user does not provide one.
+
+For images, create a thumbnail when practical.
+
+For PDFs, provide a preview and allow the user to download the original file.
+
+For external links, store the original URL and display the resource title, domain and thumbnail when available.
+
+For AI conversation links, allow the user to save the conversation URL along with an optional title, description and subject.
+
+Do not claim that an AI conversation has been copied in full when only its shared URL has been saved.
+
+### Storage paths
+
+Store uploaded files under a user-specific path such as:
+
+users/{userId}/resources/{resourceId}/{filename}
+
+Keep the Storage path in the corresponding Firestore resource document.
+
+Do not rely on permanent public URLs for private academic resources.
+
+Use authenticated access and secure file retrieval.
+
+Provide upload progress, upload cancellation, retry options and clear error messages.
+
+If an upload fails, preserve the local resource and allow the user to retry.
+
+Do not delete the local file until the cloud upload has been confirmed and the user's chosen offline-storage policy has been respected.
+
+When a resource is deleted, ensure that its metadata and associated cloud file are eventually cleaned up safely.
+
+---
+
+# 8. Quick Save — The Most Important Feature
+
+Quick Save must be the fastest and most convenient part of StudyVault.
+
+The user should be able to save a resource without navigating through several screens.
+
+Create a prominent Quick Save button on the dashboard, in the desktop sidebar and in the mobile navigation.
+
+The capture interface should support file selection, link pasting and text-note creation.
+
+When a file is selected, automatically detect its type and display its filename.
+
+When a URL is pasted, identify whether it is a YouTube link, AI conversation link, website or other supported resource.
+
+Remember the user's last-used subject and offer it as the default destination.
+
+If the user frequently saves resources to Java, make Java the suggested destination until the user changes it.
+
+Allow the user to change the subject quickly.
+
+Do not require the user to manually enter every field.
+
+The resource should be saved immediately after the necessary information is available.
+
+If the user does not select a subject, save the resource to the Universal Inbox.
+
+The Quick Save dialog should be compact, elegant and easy to use on mobile.
+
+Support multiple file selection and bulk upload.
+
+Provide a clear success notification after saving.
+
+Avoid unnecessary loading screens.
+
+---
+
+# 9. Universal Inbox
+
+Create a dedicated Universal Inbox for resources that have not yet been assigned to a subject.
+
+The Inbox is a temporary organization area, not a permanent dumping ground.
+
+When the user saves a resource without selecting a subject, it should appear in the Inbox.
+
+The Inbox should display the resource title, type, date added and current organization status.
+
+Allow the user to assign a subject, select a semester, assign a unit, add tags and move resources.
+
+Provide bulk selection so that multiple resources can be organized together.
+
+Allow the user to delete unwanted resources after confirmation.
+
+The Inbox must preserve every unorganized resource until the user explicitly deletes it.
+
+Display the Inbox count in the navigation.
+
+Make the Inbox accessible from both desktop and mobile.
+
+---
+
+# 10. Dashboard Design
+
+Create a welcoming, scannable, and high-utility dashboard powered by the **Cosmic Glass Themes** design system (defaulting to **Starlight Minimal**).
+
+Follow this top-to-bottom dashboard hierarchy:
+
+1. **Greeting & Semester Header:**
+   - Display a personalized greeting (e.g., `Welcome back, <First Name>!`) and a calm motivational subtitle (e.g., `Dream. Study. Achieve.`) alongside the active academic year context.
+   - On the right side of the greeting row, place a glass pill **Semester Selector** dropdown (e.g., `Sem 3 ⌄`) allowing the student to switch semesters or manage semesters directly.
+
+2. **Subject Cards Grid:**
+   - Display the current semester's subjects in a clean responsive grid (up to 4 cards across on desktop, adapting smoothly to 2 columns on tablet and 1–2 columns on mobile).
+   - Each translucent glass subject card should display the subject icon, subject title, live resource count (e.g., `24 resources`), and its assigned accent from the **Color Variants** palette (such as blue, violet, emerald, or amber).
+   - Cards should feature thin translucent borders and smooth hover elevation.
+
+3. **Quick Access & Quick Save Row:**
+   - Include a compact **Quick Access** glass panel featuring one-click shortcut tiles for `Notes`, `Favorites`, `Recent`, and `Tags`.
+   - Pair it with a prominent, high-contrast **Quick Save (`⚡`)** gradient card/button (`Save anything!`) so capturing a file, link, or note is always one click away.
+
+4. **Activity, Organization & Study Momentum Sections:**
+   - Below the primary subject and quick-action area, display clean modular sections for **Recently Added**, **Recently Viewed**, **Favorites**, and the **Universal Inbox** summary.
+   - Optionally include a lightweight **Semester Progress / Study Momentum** card (reflecting real completed tasks or organized resource counts) and an understated **Study Quote** strip (e.g., `"Small steps lead to big results."`) that users can toggle on or off in Settings.
+
+Keep the dashboard balanced and uncluttered—every card should serve fast capture, clear academic context, or instant retrieval.
+
+When the user has not created any semesters or subjects yet, display a welcoming onboarding state with a clear primary action to create the first academic year, semester, and subjects.
+
+Do not display fake resource counts, placeholder progress metrics, or fabricated academic information.
+
+---
+
+# 11. Subject Workspace
+
+When a subject is opened, display a dedicated workspace for that subject.
+
+The page should contain the subject name, semester information, resource count, search field and Add Resource button.
+
+Allow resources to be grouped by unit.
+
+Support an unassigned section for resources that have not yet been assigned to a unit.
+
+Provide list view and grid view.
+
+The list view should be optimized for reading filenames and resource details.
+
+The grid view should be optimized for visual browsing.
+
+Allow sorting by recently added, recently updated, alphabetical order and resource type.
+
+Allow filtering by unit, tags, favorites and date.
+
+Provide drag-and-drop reordering where appropriate.
+
+Allow users to move resources between subjects and semesters.
+
+The interface should remain clean even when a subject contains hundreds of resources.
+
+---
+
+# 12. Global Search
+
+Implement a global search system that searches across the entire academic workspace.
+
+The search must not be restricted to the currently open subject.
+
+A student should be able to type a topic such as "Java inheritance" and find related PDFs, screenshots, notes, YouTube links and AI conversation links.
+
+Search should cover resource titles, filenames, subject names, semester names, tags, descriptions and text notes.
+
+When text extraction is available, also search extracted text from PDFs and images.
+
+Provide filters for academic year, semester, subject, resource type, unit, tags, favorites and date added.
+
+Show results in a clear list with resource type icons and subject information.
+
+Make it easy to open the resource directly from the search result.
+
+Provide search suggestions and useful empty states.
+
+Use an appropriate local search index for offline search.
+
+Design the search architecture so that advanced full-text search can be added later without restructuring the entire database.
+
+Do not claim that Firestore automatically provides unrestricted full-text search.
+
+---
+
+# 13. Resource Viewer
+
+Create a dedicated resource viewer.
+
+For images, provide preview, zoom, download and navigation between related images where appropriate.
+
+For PDFs, provide an in-app PDF viewer with page navigation, zoom and download options.
+
+For external links, display the saved title, description, source domain and original URL.
+
+For YouTube links, display the video title and thumbnail when available.
+
+For AI conversation links, provide a convenient Open Conversation action.
+
+For text notes, provide a clean reading and editing interface.
+
+Keep the resource viewer consistent with the active Cosmic Glass theme while maintaining high-contrast readability as established by Starlight Minimal.
+
+The user should always be able to return to the subject or search results without losing their position.
+
+---
+
+# 14. Offline Support and Cloud Synchronization
+
+StudyVault must be designed as a local-first application wherever practical.
+
+Use IndexedDB to store resource metadata, cached thumbnails, recently accessed resources and files that the user explicitly marks as available offline.
+
+Use Firebase's supported offline persistence for Firestore where appropriate.
+
+Implement a synchronization service that manages local changes and cloud changes.
+
+The application should detect whether the user is online or offline.
+
+Display a subtle sync indicator showing whether resources are synchronized, pending upload, syncing or experiencing an error.
+
+When a user creates a resource offline, preserve it locally and upload it when connectivity returns.
+
+When a file upload fails, retain the local copy and provide a retry option.
+
+Handle synchronization conflicts carefully.
+
+Do not silently overwrite a newer version of a resource.
+
+Use timestamps and a clear conflict-resolution strategy.
+
+Do not promise offline access to a resource that has not been downloaded or cached.
+
+External YouTube, ChatGPT and Gemini links will generally require internet access.
+
+The interface should clearly distinguish between locally available files and online-only resources.
+
+---
+
+# 15. PWA and Share Integration
+
+Make StudyVault installable as a Progressive Web App.
+
+Create a valid web app manifest with the application name, icons, theme colors (matching the default Starlight Minimal palette and updated dynamically via `<meta name="theme-color">` when themes change), and display settings.
+
+Implement a service worker for application-shell caching and offline navigation.
+
+The app should open quickly after installation.
+
+Support the Web Share Target API where compatible with the browser and operating system.
+
+When a user shares a supported file or URL to StudyVault, open the resource capture interface.
+
+Allow the user to select a subject and save the resource.
+
+Document any limitations related to Android, Chrome, file sharing or browser support.
+
+Do not claim that the application can automatically read WhatsApp messages.
+
+The intended workflow is to share or download the material from WhatsApp and save it into StudyVault.
+
+---
+
+# 16. Additional Productivity Features
+
+Create a Favorites section that allows users to mark important resources.
+
+Create a Recently Viewed section that helps students return to materials they were studying.
+
+Allow users to add tags such as Important, Assignment, Lab, Exam Preparation, Revision and Reference.
+
+Allow users to create their own tags.
+
+Support unit-wise organization.
+
+Provide a basic task or revision list associated with subjects.
+
+Tasks should have a title, subject, optional due date and completion status.
+
+Keep these productivity features secondary to resource storage and retrieval.
+
+Do not allow them to make the interface complicated.
+
+---
+
+# 17. Settings and Data Management
+
+Create a Settings page organized into clear, accessible sections:
+
+- **Appearance & Cosmic Glass Themes:**
+  - Provide visual theme cards allowing the user to preview and switch among all six Cosmic Glass Themes: **Starlight Minimal** (default), **Galaxy Night**, **Aurora Dream**, **Nebula Pro**, **Purple Horizon**, and **Cosmic Slate**.
+  - Allow customizing default **Color Variants** (accent swatch preferences) and toggling optional dashboard elements (such as the Study Momentum card, Study Quote bar, and reduced-motion mode).
+  - Persist appearance settings in both local storage (for instant theme application before hydration) and the user's Firestore profile document.
+- **Academic Structure Management:** Manage academic years, semesters (create, rename, reorder, archive, restore), and default active semester.
+- **Storage, Offline & Account:** View storage usage, manage offline cached resources, and access account details.
+
+Provide an option to export resource metadata in JSON or CSV format.
+
+Provide a backup and recovery strategy.
+
+Before deleting an account, clearly explain what will happen to the user's cloud resources and metadata.
+
+Allow the user to sign out.
+
+Do not implement destructive operations without appropriate confirmation.
+
+---
+
+# 18. Security and Data Protection
+
+Create secure Firestore and Firebase Storage rules.
+
+All private resources must be accessible only to their owner.
+
+Validate user authentication and ownership on the backend through Firebase Security Rules.
+
+Do not rely only on frontend validation.
+
+Restrict file uploads by appropriate content type and file size.
+
+Do not allow unrestricted database access.
+
+Do not use production rules that permit all reads and writes.
+
+Do not expose service account credentials or private keys.
+
+Use environment variables for configuration.
+
+Provide an `.env.example` file.
+
+Document the required Firebase configuration.
+
+Use secure file access.
+
+Never expose private academic resources through public URLs by default.
+
+---
+
+# 19. Development and Implementation Strategy
+
+Build the application incrementally using **React, Vite, TypeScript, and Tailwind CSS**.
+
+First inspect the existing workspace and determine whether it contains an existing project.
+
+Do not overwrite existing files without understanding their purpose.
+
+Create a clear implementation plan.
+
+Build the Cosmic Glass design system (centralized CSS tokens, all six themes defaulting to Starlight Minimal, Color Variants, glass surfaces) and the responsive application shell (desktop collapsible sidebar, top search/utility bar, mobile bottom navigation) first.
+
+Then implement the database and authentication.
+
+After the backend foundation is working, implement academic organization and resource storage.
+
+Next implement Quick Save, Universal Inbox, search and resource viewing.
+
+Finally implement offline support, PWA features, testing and deployment.
+
+Do not attempt to implement every feature in one enormous component.
+
+Use reusable components and separate business logic from UI components.
+
+Create a clear folder structure.
+
+Use proper error handling and loading states.
+
+Avoid unnecessary dependencies.
+
+Keep the code understandable and maintainable.
+
+---
+
+# 20. Testing Requirements
+
+After implementing each major feature, run the application and test it.
+
+Verify that the application compiles without TypeScript errors.
+
+Test authentication and protected routes.
+
+Test creating and editing academic years, semesters and subjects.
+
+Test uploading PDFs and images.
+
+Test saving YouTube and AI conversation links.
+
+Test moving resources between subjects.
+
+Test Quick Save and Universal Inbox.
+
+Test global search.
+
+Test offline resource creation and synchronization.
+
+Test file access permissions.
+
+Test the application on mobile and desktop layouts.
+
+Check the browser console for errors.
+
+Fix critical errors before continuing.
+
+Do not claim that a feature works unless it has been implemented and tested.
+
+---
+
+# 21. Final Execution Instructions
+
+The final application must be a complete, functional and polished StudyVault experience.
+
+The default visual direction must be **Starlight Minimal**, with seamless, accessible support for switching across all six **Cosmic Glass Themes** (*Starlight Minimal*, *Galaxy Night*, *Aurora Dream*, *Nebula Pro*, *Purple Horizon*, and *Cosmic Slate*) through centralized design tokens.
+
+The database must be properly designed and securely connected.
+
+The user must be able to create academic structures, save resources, upload files, organize materials, search globally and access resources across devices.
+
+Prioritize the reliability of the core experience over unfinished advanced features.
+
+If a feature requires external configuration, explain exactly what is needed.
+
+If Firebase credentials are unavailable, continue building the application and provide clear setup instructions.
+
+Never invent credentials.
+
+Never claim cloud synchronization is working until it has been tested.
+
+Never use mock data as a replacement for the real database in the final application.
+
+Begin by inspecting the workspace, preparing the implementation plan and creating the initial project structure.
+
+Then proceed through the development phases systematically until the core application is functional and ready for deployment.

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en" data-theme="starlight-minimal">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>StudyVault — Your Academic Universe</title>
+    <meta
+      name="description"
+      content="StudyVault: Save, organize, and retrieve your academic resources across semesters with Cosmic Glass Themes."
+    />
+    <meta name="theme-color" content="#1e1b4b" />
+    <link rel="icon" type="image/svg+xml" href="/icons/studyvault-icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/studyvault-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var valid = [
+            'starlight-minimal',
+            'galaxy-night',
+            'aurora-dream',
+            'nebula-pro',
+            'purple-horizon',
+            'cosmic-slate',
+          ];
+          var saved = localStorage.getItem('studyvault_theme');
+          if (saved && valid.indexOf(saved) !== -1) {
+            document.documentElement.setAttribute('data-theme', saved);
+          }
+          var accent = localStorage.getItem('studyvault_accent');
+          if (accent) {
+            document.documentElement.setAttribute('data-accent', accent);
+          }
+          var reduced = localStorage.getItem('studyvault_reduced_motion');
+          if (reduced === 'true') {
+            document.documentElement.setAttribute('data-reduced-motion', 'true');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
