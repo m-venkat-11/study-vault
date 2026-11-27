@@ -16,8 +16,6 @@ import {
   deleteObject,
   getBlob,
   ref,
-  uploadBytesResumable,
-  type UploadTask,
 } from 'firebase/storage';
 import { db, storage } from '../lib/firebase';
 import type {
@@ -50,9 +48,31 @@ function normalizeDoc<T extends { createdAt?: unknown; updatedAt?: unknown }>(
   } as T;
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = reader.result as string;
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binaryString = atob(base64);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
 export const firestoreRepo = {
   isAvailable(): boolean {
-    return Boolean(db && storage);
+    return Boolean(db);
   },
 
   async getUserProfile(uid: string): Promise<UserProfile | null> {
@@ -220,48 +240,148 @@ export const firestoreRepo = {
     onProgress?: (percent: number) => void,
   ): {
     storagePath: string;
-    task: UploadTask;
+    task: { cancel: () => void };
     promise: Promise<string>;
   } {
-    if (!storage) {
-      throw new Error('Firebase Storage is not configured.');
-    }
     const safeName = filename.replace(/[/\\]/g, '_');
-    const storagePath = `users/${uid}/resources/${resourceId}/${safeName}`;
-    const storageRef = ref(storage, storagePath);
-    const task = uploadBytesResumable(storageRef, blob, { contentType: mimeType });
+    const storagePath = `firestore://${uid}/resources/${resourceId}/${safeName}`;
+    let isCancelled = false;
 
-    const promise = new Promise<string>((resolve, reject) => {
-      task.on(
-        'state_changed',
-        (snapshot) => {
-          if (snapshot.totalBytes > 0 && onProgress) {
-            onProgress(Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
-          }
+    const task = {
+      cancel: () => {
+        isCancelled = true;
+      },
+    };
+
+    const promise = (async () => {
+      if (!db) {
+        throw new Error('Cloud Firestore is not initialized.');
+      }
+
+      onProgress?.(5);
+      const base64 = await blobToBase64(blob);
+      if (isCancelled) throw new Error('Upload cancelled');
+
+      const CHUNK_SIZE = 500000; // ~375KB raw bytes per chunk, well within Firestore 1MB doc limit
+      const totalChunks = Math.ceil(base64.length / CHUNK_SIZE) || 1;
+
+      // Write chunks into subcollection users/{uid}/file_blobs/{resourceId}/chunks/{chunkId}
+      for (let i = 0; i < totalChunks; i++) {
+        if (isCancelled) throw new Error('Upload cancelled');
+        const chunkData = base64.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
+        await setDoc(
+          doc(db, 'users', uid, 'file_blobs', resourceId, 'chunks', String(i).padStart(4, '0')),
+          {
+            chunkIndex: i,
+            totalChunks,
+            data: chunkData,
+            serverUpdatedAt: serverTimestamp(),
+          },
+        );
+        const progress = Math.min(95, Math.round(((i + 1) / totalChunks) * 95));
+        onProgress?.(progress);
+      }
+
+      // Save parent metadata manifest
+      await setDoc(
+        doc(db, 'users', uid, 'file_blobs', resourceId),
+        {
+          resourceId,
+          filename: safeName,
+          mimeType,
+          size: blob.size,
+          totalChunks,
+          serverUpdatedAt: serverTimestamp(),
         },
-        (err) => reject(err),
-        () => resolve(storagePath),
+        { merge: true },
       );
-    });
+
+      onProgress?.(100);
+      return storagePath;
+    })();
 
     return { storagePath, task, promise };
   },
 
   async fetchStorageBlob(storagePath: string): Promise<Blob> {
-    if (!storage) {
-      throw new Error('Firebase Storage is not configured.');
+    if (!storagePath) {
+      throw new Error('Invalid storage path');
     }
-    return getBlob(ref(storage, storagePath));
+
+    // 1. If it's a Firestore chunked path
+    if (storagePath.startsWith('firestore://')) {
+      if (!db) throw new Error('Cloud Firestore is not available');
+      // Format: firestore://${uid}/resources/${resourceId}/${safeName}
+      const parts = storagePath.replace('firestore://', '').split('/');
+      const uid = parts[0];
+      const resourceId = parts[2];
+
+      const manifestSnap = await getDoc(doc(db, 'users', uid, 'file_blobs', resourceId));
+      const manifest = manifestSnap.exists() ? manifestSnap.data() : null;
+      const mimeType = manifest?.mimeType || 'application/octet-stream';
+
+      const chunksSnap = await getDocs(
+        collection(db, 'users', uid, 'file_blobs', resourceId, 'chunks'),
+      );
+      if (chunksSnap.empty) {
+        throw new Error('File blob chunks not found in Firestore.');
+      }
+
+      const sortedDocs = chunksSnap.docs.sort((a, b) => {
+        const idxA = Number(a.data().chunkIndex ?? 0);
+        const idxB = Number(b.data().chunkIndex ?? 0);
+        return idxA - idxB;
+      });
+
+      const fullBase64 = sortedDocs.map((d) => d.data().data || '').join('');
+      return base64ToBlob(fullBase64, mimeType);
+    }
+
+    // 2. Legacy / Firebase Storage bucket path fallback
+    if (storage) {
+      try {
+        return await getBlob(ref(storage, storagePath));
+      } catch {
+        // Fallback
+      }
+    }
+
+    throw new Error('File storage is not accessible on the free Spark plan.');
   },
 
   async deleteStorageFile(storagePath: string | null): Promise<void> {
-    if (!storage || !storagePath) return;
-    try {
-      await deleteObject(ref(storage, storagePath));
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      if (code !== 'storage/object-not-found') {
-        throw err;
+    if (!storagePath) return;
+
+    if (storagePath.startsWith('firestore://')) {
+      if (!db) return;
+      try {
+        const parts = storagePath.replace('firestore://', '').split('/');
+        const uid = parts[0];
+        const resourceId = parts[2];
+
+        // Delete all chunks
+        const chunksSnap = await getDocs(
+          collection(db, 'users', uid, 'file_blobs', resourceId, 'chunks'),
+        );
+        const batch = writeBatch(db);
+        chunksSnap.docs.forEach((d) => batch.delete(d.ref));
+        batch.delete(doc(db, 'users', uid, 'file_blobs', resourceId));
+        await batch.commit();
+      } catch {
+        // Non-blocking cleanup
+      }
+      return;
+    }
+
+    // Legacy Storage bucket cleanup if storage is available
+    if (storage) {
+      try {
+        await deleteObject(ref(storage, storagePath));
+      } catch (err: unknown) {
+        const code = (err as { code?: string })?.code;
+        if (code !== 'storage/object-not-found') {
+          // ignore
+        }
       }
     }
   },

@@ -127,7 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           await localDb.putProfile(profile);
           if (navigator.onLine) {
-            void firestoreRepo.saveUserProfile(profile).catch(() => {});
+            void firestoreRepo.saveUserProfile(profile).catch(() => { });
           }
           setUser(profile);
           setAuthMode('firebase');
@@ -247,7 +247,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(updated);
       await localDb.putProfile(updated);
       if (authMode === 'firebase' && navigator.onLine) {
-        void firestoreRepo.saveUserProfile(updated).catch(() => {});
+        void firestoreRepo.saveUserProfile(updated).catch(() => { });
       }
     },
     [authMode, user],
@@ -260,8 +260,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (authMode === 'firebase' && firebaseUser) {
       const resources = await localDb.listScoped<{ storagePath?: string | null; thumbnailPath?: string | null }>('resources', uid);
       for (const r of resources) {
-        await firestoreRepo.deleteStorageFile(r.storagePath ?? null).catch(() => {});
-        await firestoreRepo.deleteStorageFile(r.thumbnailPath ?? null).catch(() => {});
+        await firestoreRepo.deleteStorageFile(r.storagePath ?? null).catch(() => { });
+        await firestoreRepo.deleteStorageFile(r.thumbnailPath ?? null).catch(() => { });
       }
       await firestoreRepo.deleteAllUserFirestoreData(uid);
       await localDb.clearAllUserData(uid);
