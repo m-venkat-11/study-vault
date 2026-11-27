@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   Check,
+  Cloud,
   Copy,
   Database,
   Download,
@@ -85,6 +86,51 @@ export function SettingsPage() {
     quotaBytes: number | null;
     usageBytes: number | null;
   } | null>(null);
+
+  const cloudStorageMetrics = useMemo(() => {
+    const TOTAL_SPARK_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB Spark Plan
+    let totalBytes = 0;
+    let pdfBytes = 0;
+    let pdfCount = 0;
+    let imageBytes = 0;
+    let imageCount = 0;
+    let otherBytes = 0;
+    let otherCount = 0;
+
+    for (const r of resources) {
+      const size = r.fileSize || 0;
+      totalBytes += size;
+      if (r.resourceType === 'pdf') {
+        pdfBytes += size;
+        pdfCount++;
+      } else if (r.resourceType === 'image') {
+        imageBytes += size;
+        imageCount++;
+      } else {
+        otherBytes += size;
+        otherCount++;
+      }
+    }
+
+    const percentage = Math.min(100, (totalBytes / TOTAL_SPARK_QUOTA_BYTES) * 100);
+    const displayPercent =
+      totalBytes === 0 ? '0%' : percentage < 0.1 ? '< 0.1%' : `${percentage.toFixed(1)}%`;
+    const remainingBytes = Math.max(0, TOTAL_SPARK_QUOTA_BYTES - totalBytes);
+
+    return {
+      totalBytes,
+      quotaBytes: TOTAL_SPARK_QUOTA_BYTES,
+      percentage,
+      displayPercent,
+      remainingBytes,
+      pdfBytes,
+      pdfCount,
+      imageBytes,
+      imageCount,
+      otherBytes,
+      otherCount,
+    };
+  }, [resources]);
   const [newTagName, setNewTagName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [joinPasscode, setJoinPasscode] = useState('');
@@ -529,36 +575,80 @@ export function SettingsPage() {
 
       {/* Offline Storage & Data Export/Backup */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <section className="sv-glass sv-backdrop rounded-3xl p-5">
-          <div className="flex items-center justify-between">
+        <section className="sv-glass sv-backdrop space-y-4 rounded-3xl p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <HardDrive className="h-5 w-5 text-violet-300" />
-              <h2 className="text-base font-semibold">Offline Cache & Storage</h2>
+              <Cloud className="h-5 w-5 text-sky-300" />
+              <div>
+                <h2 className="text-base font-semibold">Storage &amp; Usage</h2>
+                <p className="text-[11px] text-[var(--sv-text-muted)]">
+                  1 GB Free Storage on Firebase Spark Plan
+                </p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => void syncNow()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs hover:bg-white/15"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Sync Now</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200">
+                100% Free • Spark Plan
+              </span>
+              <button
+                type="button"
+                onClick={() => void syncNow()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-1 text-xs hover:bg-white/15"
+                title="Sync now with cloud"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Sync</span>
+              </button>
+            </div>
           </div>
-          <div className="mt-4 space-y-2 text-xs text-[var(--sv-text-secondary)]">
-            <p>
-              Locally cached files:{' '}
-              <strong className="text-white">{storageStats?.cachedFileCount ?? 0}</strong> (
-              {formatFileSize(storageStats?.cachedBytes ?? 0) || '0 B'})
-            </p>
-            {storageStats?.quotaBytes && (
-              <p>
-                Browser storage quota:{' '}
-                <strong className="text-white">
-                  {formatFileSize(storageStats.usageBytes ?? 0) || '0 B'}
-                </strong>{' '}
-                of {formatFileSize(storageStats.quotaBytes)}
-              </p>
-            )}
+
+          {/* Cloud Storage Usage Bar */}
+          <div className="space-y-2 rounded-2xl border border-[var(--sv-border-glass)] bg-white/[0.03] p-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-white">
+                Used: <strong className="text-sky-300">{formatFileSize(cloudStorageMetrics.totalBytes)}</strong>
+                <span className="ml-1 text-[var(--sv-text-muted)]">({cloudStorageMetrics.displayPercent})</span>
+              </span>
+              <span className="text-[var(--sv-text-muted)]">
+                Free: <strong className="text-emerald-300">{formatFileSize(cloudStorageMetrics.remainingBytes)}</strong> of 1.00 GB
+              </span>
+            </div>
+
+            {/* Visual Progress Bar */}
+            <div className="h-3 w-full overflow-hidden rounded-full border border-white/10 bg-black/40 p-0.5">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  cloudStorageMetrics.percentage > 85
+                    ? 'bg-gradient-to-r from-amber-400 to-rose-500'
+                    : 'bg-gradient-to-r from-cyan-400 via-indigo-400 to-emerald-400'
+                }`}
+                style={{ width: `${Math.max(cloudStorageMetrics.percentage, cloudStorageMetrics.totalBytes > 0 ? 1.5 : 0)}%` }}
+              />
+            </div>
+
+            {/* Storage Breakdown Tags */}
+            <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+              <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-[var(--sv-text-secondary)]">
+                📄 <strong className="text-white">{cloudStorageMetrics.pdfCount}</strong> PDFs ({formatFileSize(cloudStorageMetrics.pdfBytes)})
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-[var(--sv-text-secondary)]">
+                🖼️ <strong className="text-white">{cloudStorageMetrics.imageCount}</strong> Photos ({formatFileSize(cloudStorageMetrics.imageBytes)})
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-[var(--sv-text-secondary)]">
+                🔗 <strong className="text-white">{cloudStorageMetrics.otherCount}</strong> Notes &amp; Links
+              </span>
+            </div>
+          </div>
+
+          {/* Local Device Cache Subtitle */}
+          <div className="flex items-center justify-between text-xs text-[var(--sv-text-muted)] px-1">
+            <span className="flex items-center gap-1.5">
+              <HardDrive className="h-3.5 w-3.5 text-violet-300" />
+              <span>Offline cached copies on this device:</span>
+            </span>
+            <span className="font-semibold text-white">
+              {storageStats?.cachedFileCount ?? 0} files ({formatFileSize(storageStats?.cachedBytes ?? 0) || '0 B'})
+            </span>
           </div>
         </section>
 
