@@ -155,9 +155,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     try {
       await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.';
+    } catch (err: unknown) {
+      let message = err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.';
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'your domain';
+        message = `Domain "${host}" is not authorized yet. Add "${host}" to Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+      }
       setError(message);
       throw err;
     }

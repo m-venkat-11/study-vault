@@ -46,8 +46,14 @@ export function AuthScreen() {
     setSubmitting(true);
     try {
       await signInWithGoogle();
-    } catch (err) {
-      setLocalAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'your domain';
+        setLocalAuthError(`Domain "${host}" is not authorized in Firebase yet. Add "${host}" to Firebase Console -> Authentication -> Settings -> Authorized domains.`);
+      } else {
+        setLocalAuthError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      }
     } finally {
       setSubmitting(false);
     }
