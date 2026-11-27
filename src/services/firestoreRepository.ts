@@ -427,14 +427,33 @@ export const firestoreRepo = {
 
   async saveVaultSharing(config: VaultSharingConfig): Promise<void> {
     if (!db) return;
+    const collaboratorEmails = (config.collaborators || [])
+      .map((c) => c.email.trim().toLowerCase())
+      .filter(Boolean);
     await setDoc(
       doc(db, 'vault_sharing', config.vaultId),
       {
         ...config,
+        collaboratorEmails,
         serverUpdatedAt: serverTimestamp(),
       },
       { merge: true },
     );
+  },
+
+  async findVaultsSharedWithEmail(email: string): Promise<VaultSharingConfig[]> {
+    if (!db || !email.trim()) return [];
+    try {
+      const clean = email.trim().toLowerCase();
+      const q = query(
+        collection(db, 'vault_sharing'),
+        where('collaboratorEmails', 'array-contains', clean),
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => normalizeDoc<VaultSharingConfig>(d.data()));
+    } catch {
+      return [];
+    }
   },
 
   async findVaultByPasscode(passcode: string): Promise<VaultSharingConfig | null> {

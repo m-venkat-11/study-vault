@@ -144,6 +144,7 @@ interface WorkspaceContextValue {
 
   // Vault Sharing & Multi-User Collaboration
   vaultSharing: VaultSharingConfig | null;
+  availableSharedVaults: VaultSharingConfig[];
   activeVaultId: string | null;
   isSharedVaultActive: boolean;
   addCollaborator: (email: string) => Promise<void>;
@@ -188,6 +189,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const [vaultSharing, setVaultSharing] = useState<VaultSharingConfig | null>(null);
+  const [availableSharedVaults, setAvailableSharedVaults] = useState<VaultSharingConfig[]>([]);
 
   const uploadCancelRefs = useRef<Record<string, () => void>>({});
   const subjectsRef = useRef<Subject[]>([]);
@@ -201,6 +203,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!myUid || !canUseCloud) {
       setVaultSharing(null);
+      setAvailableSharedVaults([]);
       return;
     }
     void (async () => {
@@ -220,6 +223,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         };
         await firestoreRepo.saveVaultSharing(initialConfig);
         setVaultSharing(initialConfig);
+      }
+
+      if (user?.email) {
+        const shared = await firestoreRepo.findVaultsSharedWithEmail(user.email);
+        setAvailableSharedVaults(shared);
       }
     })();
   }, [canUseCloud, myUid, user?.displayName, user?.email]);
@@ -1652,6 +1660,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       importBackupSnapshot,
       reloadLocalState: loadWorkspace,
       vaultSharing,
+      availableSharedVaults,
       activeVaultId,
       isSharedVaultActive,
       addCollaborator,
@@ -1719,6 +1728,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateSubject,
       uploadFiles,
       vaultSharing,
+      availableSharedVaults,
     ],
   );
 

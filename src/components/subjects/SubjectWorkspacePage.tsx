@@ -4,13 +4,17 @@ import {
   ArrowLeft,
   CheckCircle2,
   Circle,
+  FileText,
   FolderInput,
   GripVertical,
+  Image as ImageIcon,
   LayoutGrid,
+  Link2,
   List,
   Plus,
   Search,
   Star,
+  StickyNote,
   Trash2,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
@@ -26,6 +30,7 @@ interface SubjectWorkspacePageProps {
 }
 
 type SortKey = 'newest' | 'updated' | 'alpha' | 'type';
+type ResourceTypeFilter = 'all' | 'pdf' | 'image' | 'link' | 'note';
 
 export function SubjectWorkspacePage({
   onOpenQuickSaveForSubject,
@@ -59,6 +64,7 @@ export function SubjectWorkspacePage({
   const [groupByUnit, setGroupByUnit] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('newest');
+  const [typeFilter, setTypeFilter] = useState<ResourceTypeFilter>('all');
   const [unitFilter, setUnitFilter] = useState<string>('all');
   const [tagFilter, setTagFilter] = useState<string>('all');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -71,6 +77,20 @@ export function SubjectWorkspacePage({
   const [taskTitle, setTaskTitle] = useState('');
   const [taskDue, setTaskDue] = useState('');
 
+  const typeCounts = useMemo(() => {
+    if (!subject) return { all: 0, pdf: 0, image: 0, link: 0, note: 0 };
+    const allForSubject = resources.filter((r) => r.subjectId === subject.id);
+    return {
+      all: allForSubject.length,
+      pdf: allForSubject.filter((r) => r.resourceType === 'pdf').length,
+      image: allForSubject.filter((r) => r.resourceType === 'image').length,
+      link: allForSubject.filter((r) =>
+        ['youtube', 'chatgpt', 'gemini', 'link'].includes(r.resourceType),
+      ).length,
+      note: allForSubject.filter((r) => r.resourceType === 'note').length,
+    };
+  }, [resources, subject]);
+
   const subjectResources = useMemo(() => {
     if (!subject) return [];
     const q = searchQuery.trim().toLowerCase();
@@ -82,6 +102,15 @@ export function SubjectWorkspacePage({
       if (unitFilter !== 'all' && unitFilter !== 'unassigned' && r.unitNumber !== Number(unitFilter)) {
         return false;
       }
+      if (typeFilter === 'pdf' && r.resourceType !== 'pdf') return false;
+      if (typeFilter === 'image' && r.resourceType !== 'image') return false;
+      if (
+        typeFilter === 'link' &&
+        !['youtube', 'chatgpt', 'gemini', 'link'].includes(r.resourceType)
+      ) {
+        return false;
+      }
+      if (typeFilter === 'note' && r.resourceType !== 'note') return false;
       if (q) {
         const hay = `${r.title} ${r.originalFilename ?? ''} ${r.description} ${r.tags.join(' ')} ${r.extractedText}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -103,7 +132,7 @@ export function SubjectWorkspacePage({
       }
     });
     return filtered;
-  }, [favoritesOnly, resources, searchQuery, sortBy, subject, tagFilter, unitFilter]);
+  }, [favoritesOnly, resources, searchQuery, sortBy, subject, tagFilter, typeFilter, unitFilter]);
 
   const availableUnits = useMemo(() => {
     const nums = new Set<number>();
@@ -248,6 +277,42 @@ export function SubjectWorkspacePage({
           <Plus className="h-4 w-4" />
           <span>Add Resource</span>
         </button>
+      </div>
+
+      {/* Quick Resource Type Filter Tabs */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+        {[
+          { id: 'all' as const, label: 'All Resources', count: typeCounts.all, icon: null },
+          { id: 'pdf' as const, label: 'PDFs & Books', count: typeCounts.pdf, icon: FileText },
+          { id: 'image' as const, label: 'Photos & Slides', count: typeCounts.image, icon: ImageIcon },
+          { id: 'link' as const, label: 'Links & AI Chats', count: typeCounts.link, icon: Link2 },
+          { id: 'note' as const, label: 'Revision Notes', count: typeCounts.note, icon: StickyNote },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = typeFilter === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTypeFilter(item.id)}
+              className={`sv-transition flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium border ${
+                active
+                  ? 'border-white/50 bg-white/20 text-white shadow-sm font-semibold'
+                  : 'border-[var(--sv-border-glass)] bg-white/5 text-[var(--sv-text-secondary)] hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              {Icon && <Icon className="h-3.5 w-3.5" />}
+              <span>{item.label}</span>
+              <span
+                className={`ml-1 rounded-full px-1.5 py-0.2 text-[10px] ${
+                  active ? 'bg-white/30 text-white font-bold' : 'bg-white/10 text-[var(--sv-text-muted)]'
+                }`}
+              >
+                {item.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Controls Bar */}

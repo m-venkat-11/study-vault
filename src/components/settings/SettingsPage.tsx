@@ -66,6 +66,7 @@ export function SettingsPage() {
     importBackupSnapshot,
     syncNow,
     vaultSharing,
+    availableSharedVaults,
     activeVaultId,
     isSharedVaultActive,
     addCollaborator,
@@ -783,6 +784,43 @@ export function SettingsPage() {
                 </p>
               )}
             </div>
+
+            {availableSharedVaults.length > 0 && (
+              <div className="space-y-2 border-t border-[var(--sv-border-glass)] pt-3">
+                <span className="text-[11px] font-semibold text-indigo-300">
+                  Shared Libraries Available for Your Account:
+                </span>
+                <div className="space-y-2">
+                  {availableSharedVaults.map((vault) => {
+                    const isActive = activeVaultId === vault.vaultId;
+                    return (
+                      <div
+                        key={vault.vaultId}
+                        className="flex items-center justify-between rounded-xl border border-indigo-400/20 bg-indigo-500/10 p-2.5 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-white">{vault.ownerName}&apos;s Vault</p>
+                          <p className="text-[10px] text-indigo-200/80">{vault.ownerEmail}</p>
+                        </div>
+                        {isActive ? (
+                          <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">
+                            Currently Active
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void connectSharedVaultById(vault.vaultId)}
+                            className="rounded-lg bg-indigo-500/30 px-3 py-1 font-semibold text-indigo-100 hover:bg-indigo-500/50"
+                          >
+                            Switch to this Vault
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </section>

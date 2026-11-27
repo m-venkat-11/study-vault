@@ -4,7 +4,9 @@ import {
   Check,
   ChevronDown,
   Cloud,
+  Copy,
   Database,
+  ExternalLink,
   HardDrive,
   KeyRound,
   Lock,
@@ -40,6 +42,14 @@ export function AuthScreen() {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [localAuthError, setLocalAuthError] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  const currentHostname = typeof window !== 'undefined' ? window.location.hostname : 'study-vault-ebon.vercel.app';
+  const rawErrorMessage = localAuthError || error;
+  const isUnauthorizedDomain = Boolean(
+    rawErrorMessage?.toLowerCase().includes('unauthorized-domain') ||
+      rawErrorMessage?.toLowerCase().includes('not authorized'),
+  );
 
   const handleGoogleSignIn = async () => {
     setLocalAuthError(null);
@@ -155,11 +165,68 @@ export function AuthScreen() {
 
         {/* Right Sign-In / Workspace Card */}
         <div className="sv-modal-panel sv-backdrop rounded-3xl p-6 shadow-2xl sm:p-8 lg:col-span-5">
-          {(error || localAuthError) && (
-            <div className="mb-4 rounded-2xl border border-rose-400/35 bg-rose-500/15 px-4 py-3 text-xs text-rose-200">
-              {localAuthError || error}
+          {isUnauthorizedDomain ? (
+            <div className="mb-4 space-y-2.5 rounded-2xl border border-amber-400/40 bg-amber-500/15 p-4 text-xs text-amber-100">
+              <div className="flex items-center gap-2 font-bold text-amber-200">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-amber-300" />
+                <span>1-Minute Setup: Authorize Vercel in Firebase</span>
+              </div>
+              <p className="leading-relaxed text-amber-100/90">
+                Google requires adding your web address (
+                <code className="rounded bg-black/40 px-1.5 py-0.5 font-mono text-amber-300">
+                  {currentHostname}
+                </code>
+                ) to authorized domains before Google Login will work.
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <a
+                  href="https://console.firebase.google.com/project/study-vault-c2f53/authentication/settings"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/30 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-500/40"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open Firebase Settings</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(currentHostname);
+                    setCopiedDomain(true);
+                    setTimeout(() => setCopiedDomain(false), 2000);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-1.5 font-medium hover:bg-white/20"
+                >
+                  {copiedDomain ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <span>Copied Domain!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy Domain</span>
+                    </>
+                  )}
+                </button>
+              </div>
+              <div className="rounded-xl bg-black/25 p-2.5 text-[11px] text-amber-200/90 space-y-1">
+                <p className="font-semibold">Quick 3 steps:</p>
+                <ol className="list-decimal pl-4 space-y-0.5">
+                  <li>In Firebase Console, click <strong>Authorized domains</strong></li>
+                  <li>Click <strong>Add domain</strong> &amp; paste <code className="text-white">{currentHostname}</code></li>
+                  <li>Click <strong>Add</strong> — done!</li>
+                </ol>
+              </div>
+              <p className="text-[11px] text-amber-200/80">
+                💡 <em>Tip: You can also use the <strong>Email &amp; Passcode</strong> tab right now to sign in immediately without waiting!</em>
+              </p>
             </div>
-          )}
+          ) : rawErrorMessage ? (
+            <div className="mb-4 rounded-2xl border border-rose-400/35 bg-rose-500/15 px-4 py-3 text-xs text-rose-200">
+              {rawErrorMessage}
+            </div>
+          ) : null}
 
           {isFirebaseConfigured ? (
             <div className="space-y-5">

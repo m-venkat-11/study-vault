@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   CloudOff,
+  Copy,
   Download,
   ExternalLink,
   HardDrive,
@@ -21,6 +23,11 @@ import { loadPdfJs } from '../../services/mediaProcessor';
 import { formatFileSize, getResourceTypeLabel } from '../../services/resourceClassifier';
 import type { Resource } from '../../types/models';
 import { ResourceTypeIcon } from '../common/SubjectIcon';
+
+interface PdfRenderTask {
+  cancel: () => void;
+  promise: Promise<void>;
+}
 
 interface ResourceViewerModalProps {
   resource: Resource | null;
@@ -71,6 +78,17 @@ export function ResourceViewerModal({
   const [noteDraft, setNoteDraft] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose]);
 
   const liveResource = useMemo(
     () => (resource ? resources.find((r) => r.id === resource.id) ?? resource : null),
@@ -163,23 +181,48 @@ export function ResourceViewerModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveResource?.id]);
 
-  // Render active PDF page onto canvas
+  // Render active PDF page onto canvas with cancellation guard
   useEffect(() => {
     if (!pdfDoc || !pdfCanvasRef.current) return;
     let active = true;
+    let renderTask: PdfRenderTask | null = null;
+
     void (async () => {
-      const page = await pdfDoc.getPage(pdfPage);
-      if (!active || !pdfCanvasRef.current) return;
-      const viewport = page.getViewport({ scale: 1.25 * zoom });
-      const canvas = pdfCanvasRef.current;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({ canvasContext: ctx, viewport }).promise;
+      try {
+        const page = await pdfDoc.getPage(pdfPage);
+        if (!active || !pdfCanvasRef.current) return;
+        const viewport = page.getViewport({ scale: 1.25 * zoom });
+        const canvas = pdfCanvasRef.current;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        renderTask = page.render({ canvasContext: ctx, viewport }) as unknown as PdfRenderTask;
+        if (renderTask) {
+          await renderTask.promise;
+        }
+      } catch (err: unknown) {
+        if (
+          err &&
+          typeof err === 'object' &&
+          'name' in err &&
+          err.name === 'RenderingCancelledException'
+        ) {
+          // Normal cancellation on rapid page turn or zoom
+          return;
+        }
+      }
     })();
+
     return () => {
       active = false;
+      if (renderTask) {
+        try {
+          renderTask.cancel();
+        } catch {
+          // ignore
+        }
+      }
     };
   }, [pdfDoc, pdfPage, zoom]);
 
@@ -520,21 +563,47 @@ export function ResourceViewerModal({
                 )}
               </div>
               {liveResource.externalUrl && (
-                <a
-                  href={liveResource.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white"
-                  style={{ background: 'var(--sv-cta-gradient)' }}
-                >
-                  <ExternalLink className="h-4 w-4" />
-                  <span>
-                    {liveResource.resourceType === 'chatgpt' ||
-                    liveResource.resourceType === 'gemini'
-                      ? 'Open Conversation'
-                      : 'Open External Link'}
-                  </span>
-                </a>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={liveResource.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white hover:brightness-110"
+                    style={{ background: 'var(--sv-cta-gradient)' }}
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    <span>
+                      {liveResource.resourceType === 'chatgpt' ||
+                      liveResource.resourceType === 'gemini'
+                        ? 'Open Conversation'
+                        : 'Open External Link'}
+                    </span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (liveResource.externalUrl) {
+                        void navigator.clipboard.writeText(liveResource.externalUrl);
+                        setCopiedUrl(true);
+                        showToast({ kind: 'success', title: 'Link copied to clipboard' });
+                        setTimeout(() => setCopiedUrl(false), 2000);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--sv-border-glass)] bg-white/10 px-4 py-2.5 text-xs font-medium text-white hover:bg-white/15"
+                  >
+                    {copiedUrl ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Copy Link</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               )}
             </div>
           )}

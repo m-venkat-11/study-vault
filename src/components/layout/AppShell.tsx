@@ -490,7 +490,7 @@ export function AppShell({ children, onOpenQuickSave }: AppShellProps) {
         </header>
 
         {/* Active Page Body */}
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-3 md:px-1 md:py-0">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-3 pb-24 md:px-1 md:py-0 md:pb-8">
           {children}
         </main>
       </div>
