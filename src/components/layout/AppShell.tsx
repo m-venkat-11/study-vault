@@ -253,7 +253,7 @@ export function AppShell({ children, onOpenQuickSave }: AppShellProps) {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col pb-24 md:pb-4">
         {/* Floating Pill Global Search & Utility Bar */}
-        <header className="sticky top-0 z-30 px-4 pt-3 pb-2 md:px-0 md:pt-0 md:pb-4">
+        <header className="relative px-4 pt-3 pb-2 md:sticky md:top-0 md:z-30 md:px-0 md:pt-0 md:pb-4">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
             <div className="flex items-center gap-2 md:hidden">
               <NavLink to="/">

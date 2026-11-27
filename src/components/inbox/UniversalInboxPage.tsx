@@ -37,6 +37,20 @@ export function UniversalInboxPage({ onOpenQuickSave, onOpenResource }: Universa
     );
   };
 
+  const handleResourceClick = (res: Resource) => {
+    if (
+      res.externalUrl &&
+      (res.resourceType === 'link' ||
+        res.resourceType === 'youtube' ||
+        res.resourceType === 'chatgpt' ||
+        res.resourceType === 'gemini')
+    ) {
+      window.open(res.externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    onOpenResource(res);
+  };
+
   const toggleAll = () => {
     if (selectedIds.length === inboxItems.length) {
       setSelectedIds([]);
@@ -213,7 +227,7 @@ export function UniversalInboxPage({ onOpenQuickSave, onOpenResource }: Universa
 
                   <button
                     type="button"
-                    onClick={() => onOpenResource(res)}
+                    onClick={() => handleResourceClick(res)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left"
                   >
                     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10">

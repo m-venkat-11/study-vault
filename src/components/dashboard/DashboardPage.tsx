@@ -17,7 +17,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
-import { ACCENT_MAP, ACCENT_VARIANTS, COSMIC_THEMES, STUDY_QUOTES } from '../../styles/themeCatalog';
+import { ACCENT_MAP, STUDY_QUOTES } from '../../styles/themeCatalog';
 import { getResourceTypeLabel } from '../../services/resourceClassifier';
 import type { AccentVariant, Resource } from '../../types/models';
 import { AcademicSetupModal, type AcademicModalMode } from '../academic/AcademicSetupModal';
@@ -39,8 +39,7 @@ const SUBJECT_WASH_MAP: Record<AccentVariant, string> = {
 
 export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPageProps) {
   const { user } = useAuth();
-  const { theme, setTheme, accentVariant, setAccentVariant, showMotivationCard, showQuoteStrip } =
-    useTheme();
+  const { showMotivationCard, showQuoteStrip } = useTheme();
   const {
     academicYears,
     semesters,
@@ -115,6 +114,20 @@ export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPage
   const completedTaskCount = semesterTasks.filter((t) => t.completed).length;
 
   const quoteIndex = Math.floor(Date.now() / (1000 * 60 * 60 * 24)) % STUDY_QUOTES.length;
+
+  const handleResourceClick = (r: Resource) => {
+    if (
+      r.externalUrl &&
+      (r.resourceType === 'link' ||
+        r.resourceType === 'youtube' ||
+        r.resourceType === 'chatgpt' ||
+        r.resourceType === 'gemini')
+    ) {
+      window.open(r.externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    onOpenResource(r);
+  };
 
   if (loadingWorkspace) {
     return (
@@ -431,7 +444,7 @@ export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPage
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => onOpenResource(r)}
+                  onClick={() => handleResourceClick(r)}
                   className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white/5 px-3.5 py-2.5 text-left text-xs hover:bg-white/10"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -474,7 +487,7 @@ export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPage
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => onOpenResource(r)}
+                  onClick={() => handleResourceClick(r)}
                   className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white/5 px-3.5 py-2.5 text-left text-xs hover:bg-white/10"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -503,7 +516,7 @@ export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPage
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => onOpenResource(r)}
+                  onClick={() => handleResourceClick(r)}
                   className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white/5 px-3.5 py-2.5 text-left text-xs hover:bg-white/10"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -544,7 +557,7 @@ export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPage
                 <button
                   key={r.id}
                   type="button"
-                  onClick={() => onOpenResource(r)}
+                  onClick={() => handleResourceClick(r)}
                   className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white/5 px-3.5 py-2.5 text-left text-xs hover:bg-white/10"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
@@ -613,56 +626,6 @@ export function DashboardPage({ onOpenQuickSave, onOpenResource }: DashboardPage
           )}
         </section>
       )}
-
-      {/* Cosmic Glass Themes Showcase & Switcher Strip (Matching Mockup) */}
-      <section className="sv-glass sv-backdrop rounded-3xl p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-indigo-300">
-              <Sparkles className="h-4 w-4 text-amber-300" />
-              <span>Cosmic Glass Themes</span>
-            </div>
-            <p className="text-xs text-[var(--sv-text-muted)]">
-              Click any theme to preview live with atmospheric backdrop
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-            {COSMIC_THEMES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTheme(item.id)}
-                className={`sv-transition rounded-2xl px-3 py-1.5 text-xs font-medium ${
-                  item.id === theme
-                    ? 'bg-white/20 font-semibold text-white shadow-md ring-1 ring-white/50'
-                    : 'bg-white/5 text-[var(--sv-text-secondary)] hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                {item.name}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2 border-t border-white/10 pt-3 lg:border-t-0 lg:border-l lg:pl-4 lg:pt-0">
-            <span className="text-[11px] font-medium text-[var(--sv-text-muted)] hidden sm:inline">Accent:</span>
-            {ACCENT_VARIANTS.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                title={c.label}
-                onClick={() => setAccentVariant(c.id)}
-                className={`h-5 w-5 rounded-full transition-transform hover:scale-125 ${
-                  accentVariant === c.id
-                    ? 'ring-2 ring-white ring-offset-2 ring-offset-[#080d22] scale-110'
-                    : 'opacity-70 hover:opacity-100'
-                }`}
-                style={{ background: c.hex, boxShadow: `0 0 10px ${c.glow}` }}
-              />
-            ))}
-          </div>
-        </div>
-      </section>
 
       {setupMode && <AcademicSetupModal mode={setupMode} onClose={() => setSetupMode(null)} />}
     </div>

@@ -79,6 +79,20 @@ export function GlobalSearchPage({ onOpenResource }: GlobalSearchPageProps) {
     [resources, subjects, tags],
   );
 
+  const handleResourceClick = (resource: Resource) => {
+    if (
+      resource.externalUrl &&
+      (resource.resourceType === 'link' ||
+        resource.resourceType === 'youtube' ||
+        resource.resourceType === 'chatgpt' ||
+        resource.resourceType === 'gemini')
+    ) {
+      window.open(resource.externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    onOpenResource(resource);
+  };
+
   const resetFilters = () => {
     setQuery('');
     setYearId('');
@@ -286,7 +300,7 @@ export function GlobalSearchPage({ onOpenResource }: GlobalSearchPageProps) {
               <button
                 key={resource.id}
                 type="button"
-                onClick={() => onOpenResource(resource)}
+                onClick={() => handleResourceClick(resource)}
                 className="flex w-full items-center justify-between gap-3 py-3 text-left hover:bg-white/[0.03]"
               >
                 <div className="flex min-w-0 items-center gap-3">
