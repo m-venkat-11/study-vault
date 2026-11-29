@@ -4,12 +4,9 @@ import {
   ArrowLeft,
   Download,
   ExternalLink,
-  Eye,
   Plus,
-  Share2,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
@@ -40,8 +37,6 @@ export function SubjectWorkspacePage({
   } = useWorkspace();
   const { showToast } = useToast();
 
-  const [docActionResource, setDocActionResource] = useState<Resource | null>(null);
-  const [openingApp, setOpeningApp] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const subject = subjects.find((s) => s.id === subjectId);
@@ -75,12 +70,10 @@ export function SubjectWorkspacePage({
   /**
    * Direct, intelligent click handler:
    * 1. Links (YouTube, ChatGPT, Gemini, Web) -> Directly opens external app/tab
-   * 2. Photos -> Directly opens full photo viewer
-   * 3. Notes -> Directly opens note reader/editor
-   * 4. PDFs & Docs -> Opens WhatsApp-style "Open with Apps / Drive" chooser
+   * 2. Photos, PDFs, Documents, Notes -> Directly opens smooth full-screen reader/viewer
    */
   const handleResourceClick = (res: Resource) => {
-    // 1. External Links
+    // 1. External Links -> Immediately launch in new tab / native app
     if (
       res.resourceType === 'link' ||
       res.resourceType === 'youtube' ||
@@ -93,64 +86,24 @@ export function SubjectWorkspacePage({
       }
     }
 
-    // 2. Photos
-    if (res.resourceType === 'image') {
-      onOpenResource(res);
-      return;
-    }
-
-    // 3. Notes
-    if (res.resourceType === 'note') {
-      onOpenResource(res);
-      return;
-    }
-
-    // 4. PDFs & Documents: Prompt WhatsApp-style action sheet (Drive, Files, Docs, etc.)
-    setDocActionResource(res);
+    // 2. Photos, PDFs, and Notes -> Directly open in smooth viewer!
+    onOpenResource(res);
   };
 
   /**
-   * "Open with Apps (Drive / Files / Docs)" using native device Web Share API.
-   * On mobile (Android/iOS), this pops up the native Android "Open with" chooser
-   * showing Google Drive, Files, Adobe Acrobat, Docs, WhatsApp, etc.
+   * Directly opens the PDF/file in a new browser tab or native device viewer
    */
-  const handleOpenWithApps = async (res: Resource) => {
-    setOpeningApp(true);
+  const handleOpenInTab = async (res: Resource) => {
     try {
       const blob = await getResourceBlob(res);
       if (!blob) {
-        showToast({
-          kind: 'error',
-          title: 'File unavailable offline',
-          description: 'Could not fetch file binary from storage.',
-        });
+        showToast({ kind: 'error', title: 'File not available' });
         return;
       }
-
-      const fileName = res.originalFilename || `${res.title}.pdf`;
-      const mimeType = blob.type || 'application/pdf';
-      const file = new File([blob], fileName, { type: mimeType });
-
-      // Check if native Android/iOS share target can open the file
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({
-          files: [file],
-          title: res.title,
-        });
-        setDocActionResource(null);
-        return;
-      }
-
-      // Fallback: Open file blob in new tab (prompts Drive/PDF Viewer on Android or opens in browser)
       const fileUrl = URL.createObjectURL(blob);
       window.open(fileUrl, '_blank');
-      setDocActionResource(null);
-    } catch (err: unknown) {
-      if (err instanceof Error && err.name !== 'AbortError') {
-        showToast({ kind: 'error', title: 'Could not open file in apps' });
-      }
-    } finally {
-      setOpeningApp(false);
+    } catch {
+      showToast({ kind: 'error', title: 'Could not open file' });
     }
   };
 
@@ -178,7 +131,6 @@ export function SubjectWorkspacePage({
   const handleDeleteResource = async (resId: string) => {
     await deleteResources([resId]);
     showToast({ kind: 'info', title: 'Resource deleted' });
-    setDocActionResource(null);
   };
 
   return (
@@ -257,7 +209,7 @@ export function SubjectWorkspacePage({
               key={res.id}
               className="sv-glass sv-backdrop sv-transition flex items-center justify-between gap-3 rounded-2xl p-3.5 hover:border-[var(--sv-border-strong)]"
             >
-              {/* Tappable Card Content */}
+              {/* Tappable Card Content: Directly opens into reader / app */}
               <button
                 type="button"
                 onClick={() => handleResourceClick(res)}
@@ -282,35 +234,58 @@ export function SubjectWorkspacePage({
               <div className="flex items-center gap-1">
                 {/* For links: external launch button */}
                 {res.externalUrl && (
-                  <a
-                    href={res.externalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (res.externalUrl) {
+                        window.open(res.externalUrl, '_blank');
+                      }
+                    }}
                     title="Open link"
                     className="rounded-xl p-2 text-[var(--sv-text-secondary)] hover:bg-white/10 hover:text-white"
                   >
                     <ExternalLink className="h-4 w-4" />
-                  </a>
+                  </button>
                 )}
 
-                {/* For PDFs / documents: "Open with" button */}
+                {/* For PDFs / documents: Open in Tab and Download */}
                 {(res.resourceType === 'pdf' ||
                   res.resourceType === 'document' ||
                   res.resourceType === 'presentation') && (
-                  <button
-                    type="button"
-                    onClick={() => setDocActionResource(res)}
-                    title="Open with Apps (Drive / Files / Docs)"
-                    className="rounded-xl p-2 text-indigo-300 hover:bg-white/10"
-                  >
-                    <Share2 className="h-4 w-4" />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleOpenInTab(res);
+                      }}
+                      title="Open in Browser / Drive PDF Viewer"
+                      className="rounded-xl p-2 text-indigo-300 hover:bg-white/10"
+                    >
+                      <ExternalLink className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDownload(res);
+                      }}
+                      title="Download file"
+                      className="rounded-xl p-2 text-emerald-300 hover:bg-white/10"
+                    >
+                      <Download className="h-4 w-4" />
+                    </button>
+                  </>
                 )}
 
                 {/* Favorite */}
                 <button
                   type="button"
-                  onClick={() => void toggleFavorite(res.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void toggleFavorite(res.id);
+                  }}
                   aria-label="Toggle favorite"
                   className={`rounded-xl p-2 ${
                     res.isFavorite
@@ -324,7 +299,10 @@ export function SubjectWorkspacePage({
                 {/* Delete */}
                 <button
                   type="button"
-                  onClick={() => setDeletingId(res.id)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeletingId(res.id);
+                  }}
                   title="Delete resource"
                   className="rounded-xl p-2 text-[var(--sv-text-muted)] hover:bg-rose-500/15 hover:text-rose-300"
                 >
@@ -333,97 +311,6 @@ export function SubjectWorkspacePage({
               </div>
             </div>
           ))}
-        </div>
-      )}
-
-      {/* WhatsApp-Style File Action Sheet (Drive, Files, Docs, etc.) */}
-      {docActionResource && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-          <div className="sv-modal-panel sv-backdrop w-full max-w-md rounded-t-3xl p-5 shadow-2xl sm:rounded-3xl sm:p-6">
-            <div className="flex items-center justify-between border-b border-[var(--sv-border-glass)] pb-3.5">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10">
-                  <ResourceTypeIcon type={docActionResource.resourceType} className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-bold">{docActionResource.title}</h3>
-                  <p className="text-[11px] text-[var(--sv-text-muted)]">
-                    {formatFileSize(docActionResource.fileSize) || 'Document'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDocActionResource(null)}
-                aria-label="Close"
-                className="rounded-xl p-1.5 text-[var(--sv-text-muted)] hover:bg-white/10"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-2 text-xs">
-              {/* Option 1: Open with Apps (Drive / Files / Docs) */}
-              <button
-                type="button"
-                disabled={openingApp}
-                onClick={() => void handleOpenWithApps(docActionResource)}
-                className="sv-transition flex w-full items-center gap-3 rounded-2xl border border-indigo-400/30 bg-indigo-500/15 p-3.5 text-left font-medium text-white hover:bg-indigo-500/25"
-              >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/30 text-indigo-200">
-                  <Share2 className="h-4 w-4" />
-                </div>
-                <div className="flex-1">
-                  <p className="font-semibold text-indigo-100">
-                    {openingApp ? 'Opening Apps...' : 'Open with Apps (Drive, Files, Docs)'}
-                  </p>
-                  <p className="text-[11px] text-indigo-200/80">
-                    Open in Google Drive, Adobe Acrobat, or your device&apos;s files viewer
-                  </p>
-                </div>
-              </button>
-
-              {/* Option 2: Preview in StudyVault */}
-              <button
-                type="button"
-                onClick={() => {
-                  onOpenResource(docActionResource);
-                  setDocActionResource(null);
-                }}
-                className="sv-transition flex w-full items-center gap-3 rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-3.5 text-left font-medium text-white hover:bg-white/10"
-              >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
-                  <Eye className="h-4 w-4" />
-                </div>
-                <div className="flex-1">
-                  <p className="font-semibold">Preview in StudyVault</p>
-                  <p className="text-[11px] text-[var(--sv-text-muted)]">
-                    View with built-in page-by-page reader
-                  </p>
-                </div>
-              </button>
-
-              {/* Option 3: Download to Device */}
-              <button
-                type="button"
-                onClick={() => {
-                  void handleDownload(docActionResource);
-                  setDocActionResource(null);
-                }}
-                className="sv-transition flex w-full items-center gap-3 rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-3.5 text-left font-medium text-white hover:bg-white/10"
-              >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
-                  <Download className="h-4 w-4" />
-                </div>
-                <div className="flex-1">
-                  <p className="font-semibold">Download File</p>
-                  <p className="text-[11px] text-[var(--sv-text-muted)]">
-                    Save a copy to your phone or computer
-                  </p>
-                </div>
-              </button>
-            </div>
-          </div>
         </div>
       )}
 

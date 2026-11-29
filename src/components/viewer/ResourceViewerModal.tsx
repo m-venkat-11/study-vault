@@ -1,21 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  CloudOff,
-  Copy,
   Download,
   ExternalLink,
-  HardDrive,
-  Pin,
-  PinOff,
-  Save,
   Star,
   Trash2,
-  X,
   ZoomIn,
   ZoomOut,
+  Save,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
@@ -24,15 +18,221 @@ import { formatFileSize, getResourceTypeLabel } from '../../services/resourceCla
 import type { Resource } from '../../types/models';
 import { ResourceTypeIcon } from '../common/SubjectIcon';
 
-interface PdfRenderTask {
-  cancel: () => void;
-  promise: Promise<void>;
+interface PdfDocWrapper {
+  numPages: number;
+  getPage: (n: number) => Promise<{
+    getViewport: (opts: { scale: number }) => { width: number; height: number };
+    render: (ctx: {
+      canvasContext: CanvasRenderingContext2D;
+      viewport: { width: number; height: number };
+    }) => { cancel: () => void; promise: Promise<void> };
+  }>;
+  destroy: () => Promise<void>;
 }
 
 interface ResourceViewerModalProps {
   resource: Resource | null;
   onClose: () => void;
   onSelectResource: (resource: Resource) => void;
+}
+
+/**
+ * Individual PDF Page Canvas rendered with retina sharpness & responsive width
+ */
+function PdfPageItem({
+  pdfDoc,
+  pageNum,
+  zoom,
+  containerWidth,
+}: {
+  pdfDoc: PdfDocWrapper;
+  pageNum: number;
+  zoom: number;
+  containerWidth: number;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [pageDimensions, setPageDimensions] = useState<{ width: number; height: number } | null>(
+    null,
+  );
+  const [rendering, setRendering] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
+
+    void (async () => {
+      try {
+        setRendering(true);
+        const page = await pdfDoc.getPage(pageNum);
+        if (!active) return;
+
+        const baseViewport = page.getViewport({ scale: 1 });
+        // Padding: 16px on mobile, 48px on desktop
+        const padding = containerWidth < 640 ? 16 : 48;
+        const targetWidth = Math.max(280, containerWidth - padding);
+        const fitScale = (targetWidth / baseViewport.width) * zoom;
+
+        // Retina resolution for razor-sharp text
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2.5);
+        const renderViewport = page.getViewport({ scale: fitScale * pixelRatio });
+
+        const displayWidth = Math.round(baseViewport.width * fitScale);
+        const displayHeight = Math.round(baseViewport.height * fitScale);
+
+        setPageDimensions({ width: displayWidth, height: displayHeight });
+
+        const canvas = canvasRef.current;
+        if (!canvas || !active) return;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        canvas.width = renderViewport.width;
+        canvas.height = renderViewport.height;
+        canvas.style.width = `${displayWidth}px`;
+        canvas.style.height = `${displayHeight}px`;
+
+        renderTask = page.render({ canvasContext: ctx, viewport: renderViewport });
+        await renderTask.promise;
+        if (active) setRendering(false);
+      } catch (err: unknown) {
+        if (
+          err &&
+          typeof err === 'object' &&
+          'name' in err &&
+          err.name === 'RenderingCancelledException'
+        ) {
+          return;
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      if (renderTask) {
+        try {
+          renderTask.cancel();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [pdfDoc, pageNum, zoom, containerWidth]);
+
+  return (
+    <div className="my-3 flex flex-col items-center w-full">
+      <div
+        className="relative overflow-hidden rounded-lg bg-white shadow-2xl transition-all"
+        style={{
+          width: pageDimensions ? `${pageDimensions.width}px` : '100%',
+          minHeight: pageDimensions ? `${pageDimensions.height}px` : '320px',
+        }}
+      >
+        {rendering && !pageDimensions && (
+          <div className="flex h-72 w-full items-center justify-center bg-gray-100 text-xs text-gray-500 animate-pulse">
+            Loading page {pageNum}...
+          </div>
+        )}
+        <canvas ref={canvasRef} className="block w-full h-auto" />
+      </div>
+      <span className="mt-1.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-gray-300 backdrop-blur-sm">
+        Page {pageNum} of {pdfDoc.numPages}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Continuous multi-page PDF viewer with smooth vertical scrolling (Google Drive style)
+ */
+function PdfContinuousViewer({
+  pdfDoc,
+  zoom,
+  onZoomIn,
+  onZoomOut,
+  onResetZoom,
+}: {
+  pdfDoc: PdfDocWrapper;
+  zoom: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onResetZoom: () => void;
+}) {
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 600,
+  );
+
+  useEffect(() => {
+    const updateWidth = () => {
+      if (scrollContainerRef.current) {
+        setContainerWidth(scrollContainerRef.current.clientWidth);
+      } else {
+        setContainerWidth(window.innerWidth);
+      }
+    };
+    updateWidth();
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+
+  const pageNumbers = useMemo(
+    () => Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1),
+    [pdfDoc.numPages],
+  );
+
+  return (
+    <div className="relative flex flex-col h-full w-full overflow-hidden bg-[#0a0e1a]">
+      {/* Scrollable multi-page document body */}
+      <div
+        ref={scrollContainerRef}
+        className="flex-1 overflow-y-auto px-2 py-4 sm:px-4 touch-pan-y"
+        style={{ WebkitOverflowScrolling: 'touch' }}
+      >
+        <div className="mx-auto flex flex-col items-center max-w-4xl">
+          {pageNumbers.map((pageNum) => (
+            <PdfPageItem
+              key={pageNum}
+              pdfDoc={pdfDoc}
+              pageNum={pageNum}
+              zoom={zoom}
+              containerWidth={containerWidth}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Floating Bottom Zoom & Page Controls Bar */}
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/20 bg-black/80 px-3.5 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20">
+        <button
+          type="button"
+          onClick={onZoomOut}
+          aria-label="Zoom out"
+          className="rounded-full p-1 hover:bg-white/20 text-gray-300 hover:text-white"
+        >
+          <ZoomOut className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onResetZoom}
+          className="px-1.5 font-mono text-[11px] font-semibold text-sky-300 hover:text-white"
+        >
+          {Math.round(zoom * 100)}%
+        </button>
+        <button
+          type="button"
+          onClick={onZoomIn}
+          aria-label="Zoom in"
+          className="rounded-full p-1 hover:bg-white/20 text-gray-300 hover:text-white"
+        >
+          <ZoomIn className="h-4 w-4" />
+        </button>
+        <div className="h-3 w-[1px] bg-white/20 mx-1" />
+        <span className="text-[11px] text-gray-300 font-medium whitespace-nowrap">
+          {pdfDoc.numPages} {pdfDoc.numPages === 1 ? 'page' : 'pages'}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 export function ResourceViewerModal({
@@ -47,9 +247,7 @@ export function ResourceViewerModal({
     toggleFavorite,
     markResourceViewed,
     updateResource,
-    toggleOfflinePin,
     deleteResources,
-    retryFileUpload,
   } = useWorkspace();
   const { showToast } = useToast();
 
@@ -57,28 +255,11 @@ export function ResourceViewerModal({
   const [blobError, setBlobError] = useState<string | null>(null);
   const [loadingBlob, setLoadingBlob] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [pdfDoc, setPdfDoc] = useState<PdfDocWrapper | null>(null);
 
-  // PDF state
-  const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
-  const [pdfPage, setPdfPage] = useState(1);
-  const [pdfNumPages, setPdfNumPages] = useState(0);
-  const [pdfDoc, setPdfDoc] = useState<{
-    numPages: number;
-    getPage: (n: number) => Promise<{
-      getViewport: (opts: { scale: number }) => { width: number; height: number };
-      render: (ctx: {
-        canvasContext: CanvasRenderingContext2D;
-        viewport: { width: number; height: number };
-      }) => { promise: Promise<void> };
-    }>;
-    destroy: () => Promise<void>;
-  } | null>(null);
-
-  // Editable Note & Metadata state
+  // Editable Note state
   const [noteDraft, setNoteDraft] = useState('');
-  const [titleDraft, setTitleDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -104,17 +285,14 @@ export function ResourceViewerModal({
 
   useEffect(() => {
     if (!liveResource) return;
-    setTitleDraft(liveResource.title);
     setNoteDraft(liveResource.noteContent ?? '');
     setZoom(1);
-    setPdfPage(1);
-    setPdfNumPages(0);
     setConfirmDelete(false);
     void markResourceViewed(liveResource.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveResource?.id]);
 
-  // Load local or cloud binary blob when viewing files
+  // Load binary blob when viewing files
   useEffect(() => {
     if (!liveResource) return;
     if (
@@ -142,7 +320,7 @@ export function ResourceViewerModal({
         if (!blob) {
           setBlobError(
             navigator.onLine
-              ? 'File binary not found in cache or cloud storage.'
+              ? 'File not found in storage.'
               : 'This file is not cached offline on this device.',
           );
           return;
@@ -160,8 +338,7 @@ export function ResourceViewerModal({
             await loadingTask.destroy();
             return;
           }
-          setPdfDoc(doc as unknown as typeof pdfDoc);
-          setPdfNumPages(doc.numPages);
+          setPdfDoc(doc as unknown as PdfDocWrapper);
         }
       } catch (err) {
         if (!cancelled) {
@@ -181,51 +358,6 @@ export function ResourceViewerModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveResource?.id]);
 
-  // Render active PDF page onto canvas with cancellation guard
-  useEffect(() => {
-    if (!pdfDoc || !pdfCanvasRef.current) return;
-    let active = true;
-    let renderTask: PdfRenderTask | null = null;
-
-    void (async () => {
-      try {
-        const page = await pdfDoc.getPage(pdfPage);
-        if (!active || !pdfCanvasRef.current) return;
-        const viewport = page.getViewport({ scale: 1.25 * zoom });
-        const canvas = pdfCanvasRef.current;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        renderTask = page.render({ canvasContext: ctx, viewport }) as unknown as PdfRenderTask;
-        if (renderTask) {
-          await renderTask.promise;
-        }
-      } catch (err: unknown) {
-        if (
-          err &&
-          typeof err === 'object' &&
-          'name' in err &&
-          err.name === 'RenderingCancelledException'
-        ) {
-          // Normal cancellation on rapid page turn or zoom
-          return;
-        }
-      }
-    })();
-
-    return () => {
-      active = false;
-      if (renderTask) {
-        try {
-          renderTask.cancel();
-        } catch {
-          // ignore
-        }
-      }
-    };
-  }, [pdfDoc, pdfPage, zoom]);
-
   if (!liveResource) return null;
 
   const subjectName = liveResource.subjectId
@@ -241,25 +373,31 @@ export function ResourceViewerModal({
   const handleDownload = async () => {
     const blob = await getResourceBlob(liveResource);
     if (!blob) {
-      showToast({ kind: 'error', title: 'File unavailable offline for download' });
+      showToast({ kind: 'error', title: 'File unavailable for download' });
       return;
     }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = liveResource.originalFilename || `${liveResource.title}`;
+    a.download = liveResource.originalFilename || `${liveResource.title}.pdf`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast({ kind: 'success', title: 'Download started' });
   };
 
-  const handleSaveNoteAndTitle = async () => {
+  const handleOpenExternal = () => {
+    if (blobUrl) {
+      window.open(blobUrl, '_blank');
+    }
+  };
+
+  const handleSaveNote = async () => {
     await updateResource(liveResource.id, {
-      title: titleDraft.trim() || liveResource.title,
-      noteContent: liveResource.resourceType === 'note' ? noteDraft : liveResource.noteContent,
+      noteContent: noteDraft,
     });
-    showToast({ kind: 'success', title: 'Saved changes' });
+    showToast({ kind: 'success', title: 'Saved note changes' });
   };
 
   const handleDelete = async () => {
@@ -271,153 +409,133 @@ export function ResourceViewerModal({
   const currentImgIdx = siblingImages.findIndex((i) => i.id === liveResource.id);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-5">
-      <div className="sv-modal-panel sv-backdrop flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl shadow-2xl">
-        {/* Top Viewer Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--sv-border-glass)] px-5 py-3.5">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10">
-              <ResourceTypeIcon type={liveResource.resourceType} />
-            </div>
-            <div className="min-w-0 flex-1">
-              <input
-                type="text"
-                value={titleDraft}
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => {
-                  if (titleDraft.trim() && titleDraft !== liveResource.title) {
-                    void handleSaveNoteAndTitle();
-                  }
-                }}
-                aria-label="Resource title"
-                className="w-full bg-transparent text-sm font-semibold focus:outline-none"
-              />
-              <p className="text-xs text-[var(--sv-text-muted)]">
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#070b16] sm:bg-black/80 sm:backdrop-blur-md sm:items-center sm:justify-center sm:p-4">
+      <div className="sv-modal-panel sv-backdrop flex flex-col h-full w-full sm:max-h-[94vh] sm:max-w-4xl sm:rounded-3xl overflow-hidden shadow-2xl">
+        {/* Clean, Non-wrapping Top Bar */}
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--sv-border-glass)] bg-black/40 px-3 py-2.5 sm:px-5 sm:py-3 text-xs shrink-0">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Back"
+              className="rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 text-white hover:bg-white/15"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <h2 className="truncate text-xs sm:text-sm font-bold text-white">
+                {liveResource.title}
+              </h2>
+              <p className="truncate text-[10px] sm:text-xs text-[var(--sv-text-muted)]">
                 {getResourceTypeLabel(liveResource.resourceType)} • {subjectName}
                 {liveResource.fileSize ? ` • ${formatFileSize(liveResource.fileSize)}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px]">
-              {isExternalLink ? (
-                <>
-                  <CloudOff className="h-3 w-3 text-amber-300" />
-                  <span>Online link</span>
-                </>
-              ) : (
-                <>
-                  <HardDrive className="h-3 w-3 text-emerald-300" />
-                  <span>{liveResource.offlineAvailability}</span>
-                </>
-              )}
-            </span>
-
-            {!isExternalLink && liveResource.resourceType !== 'note' && (
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Open in Browser / Drive PDF Viewer */}
+            {blobUrl && (
               <button
                 type="button"
-                onClick={() => void toggleOfflinePin(liveResource.id)}
-                title={liveResource.pinnedOffline ? 'Cached offline' : 'Save for offline access'}
-                className="rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 hover:bg-white/10"
+                onClick={handleOpenExternal}
+                title="Open in Browser / Drive PDF Viewer"
+                className="flex items-center gap-1 rounded-xl bg-indigo-500/20 px-2.5 py-1.5 font-medium text-indigo-200 hover:bg-indigo-500/30"
               >
-                {liveResource.pinnedOffline ? (
-                  <Pin className="h-3.5 w-3.5 text-emerald-300" />
-                ) : (
-                  <PinOff className="h-3.5 w-3.5 text-[var(--sv-text-muted)]" />
-                )}
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Open in Tab</span>
               </button>
             )}
 
+            {/* Direct Download */}
+            {blobUrl && (
+              <button
+                type="button"
+                onClick={() => void handleDownload()}
+                title="Download file"
+                className="rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 text-white hover:bg-white/10"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            {/* Favorite */}
             <button
               type="button"
               onClick={() => void toggleFavorite(liveResource.id)}
               title="Toggle favorite"
               className={`rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 ${
-                liveResource.isFavorite ? 'text-amber-300' : 'text-[var(--sv-text-muted)]'
+                liveResource.isFavorite
+                  ? 'text-amber-300'
+                  : 'text-[var(--sv-text-muted)] hover:bg-white/10'
               }`}
             >
-              <Star className="h-3.5 w-3.5" fill={liveResource.isFavorite ? 'currentColor' : 'none'} />
+              <Star
+                className="h-3.5 w-3.5"
+                fill={liveResource.isFavorite ? 'currentColor' : 'none'}
+              />
             </button>
 
-            {blobUrl && (
-              <button
-                type="button"
-                onClick={() => void handleDownload()}
-                className="inline-flex items-center gap-1 rounded-xl border border-[var(--sv-border-glass)] bg-white/5 px-3 py-1.5 hover:bg-white/10"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Download</span>
-              </button>
-            )}
-
+            {/* Delete */}
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
               title="Delete resource"
-              className="rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 text-[var(--sv-text-muted)] hover:text-rose-300"
+              className="rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 text-[var(--sv-text-muted)] hover:bg-rose-500/15 hover:text-rose-300"
             >
               <Trash2 className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close viewer"
-              className="rounded-xl p-2 text-[var(--sv-text-muted)] hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Viewer Body */}
-        <div className="flex-1 overflow-y-auto p-5">
-          {liveResource.offlineAvailability === 'upload-error' && (
-            <div className="mb-4 flex items-center justify-between rounded-2xl border border-rose-400/35 bg-rose-500/15 px-4 py-2.5 text-xs">
-              <span>Cloud upload failed. Your local file copy is safely preserved.</span>
-              <button
-                type="button"
-                onClick={() => void retryFileUpload(liveResource.id)}
-                className="rounded-lg bg-rose-500/30 px-3 py-1 font-semibold text-white hover:bg-rose-500/50"
-              >
-                Retry Upload
-              </button>
+        {/* Viewer Content Body */}
+        <div className="flex-1 overflow-hidden relative flex flex-col">
+          {loadingBlob && (
+            <div className="flex flex-1 items-center justify-center p-8 text-sm text-[var(--sv-text-secondary)]">
+              <div className="text-center space-y-2">
+                <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-indigo-400 border-t-transparent" />
+                <p>Loading document...</p>
+              </div>
             </div>
           )}
 
-          {loadingBlob && (
-            <p className="py-12 text-center text-sm text-[var(--sv-text-secondary)]">
-              Loading preview...
-            </p>
-          )}
-
           {blobError && (
-            <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-6 text-center text-sm text-amber-100">
+            <div className="m-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-6 text-center text-sm text-amber-100">
               {blobError}
             </div>
           )}
 
-          {/* Image Viewer */}
+          {/* Continuous Multi-Page PDF Viewer (Google Drive Style) */}
+          {liveResource.resourceType === 'pdf' && pdfDoc && (
+            <PdfContinuousViewer
+              pdfDoc={pdfDoc}
+              zoom={zoom}
+              onZoomIn={() => setZoom((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
+              onZoomOut={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
+              onResetZoom={() => setZoom(1)}
+            />
+          )}
+
+          {/* Full Photo / Image Viewer */}
           {liveResource.resourceType === 'image' && blobUrl && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+            <div className="flex flex-col flex-1 h-full w-full overflow-hidden bg-black/40 p-3 sm:p-4">
+              <div className="flex items-center justify-between pb-2 text-xs">
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-                    className="rounded-xl bg-white/10 p-2 hover:bg-white/15"
+                    className="rounded-xl bg-white/10 p-1.5 hover:bg-white/15"
                     aria-label="Zoom out"
                   >
                     <ZoomOut className="h-4 w-4" />
                   </button>
-                  <span className="text-xs text-[var(--sv-text-secondary)]">
+                  <span className="font-mono text-[11px] text-gray-300">
                     {Math.round(zoom * 100)}%
                   </span>
                   <button
                     type="button"
                     onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
-                    className="rounded-xl bg-white/10 p-2 hover:bg-white/15"
+                    className="rounded-xl bg-white/10 p-1.5 hover:bg-white/15"
                     aria-label="Zoom in"
                   >
                     <ZoomIn className="h-4 w-4" />
@@ -425,7 +543,7 @@ export function ResourceViewerModal({
                 </div>
 
                 {siblingImages.length > 1 && (
-                  <div className="flex items-center gap-2 text-xs">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       disabled={currentImgIdx <= 0}
@@ -434,7 +552,7 @@ export function ResourceViewerModal({
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
-                    <span>
+                    <span className="text-[11px] text-gray-300">
                       {currentImgIdx + 1} / {siblingImages.length}
                     </span>
                     <button
@@ -449,81 +567,30 @@ export function ResourceViewerModal({
                 )}
               </div>
 
-              <div className="flex max-h-[60vh] justify-center overflow-auto rounded-2xl bg-black/30 p-3">
+              <div className="flex-1 flex items-center justify-center overflow-auto rounded-2xl bg-black/50 p-2">
                 <img
                   src={blobUrl}
                   alt={liveResource.title}
-                  style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
-                  className="max-w-full rounded-lg object-contain transition-transform"
+                  style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
+                  className="max-h-full max-w-full rounded-lg object-contain transition-transform"
                 />
               </div>
             </div>
           )}
 
-          {/* PDF Viewer */}
-          {liveResource.resourceType === 'pdf' && pdfDoc && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/5 px-3.5 py-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={pdfPage <= 1}
-                    onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
-                    className="rounded-lg bg-white/10 px-2.5 py-1 disabled:opacity-35"
-                  >
-                    Prev
-                  </button>
-                  <span>
-                    Page {pdfPage} of {pdfNumPages}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={pdfPage >= pdfNumPages}
-                    onClick={() => setPdfPage((p) => Math.min(pdfNumPages, p + 1))}
-                    className="rounded-lg bg-white/10 px-2.5 py-1 disabled:opacity-35"
-                  >
-                    Next
-                  </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
-                    className="rounded-lg bg-white/10 p-1.5"
-                  >
-                    <ZoomOut className="h-3.5 w-3.5" />
-                  </button>
-                  <span>{Math.round(zoom * 100)}%</span>
-                  <button
-                    type="button"
-                    onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
-                    className="rounded-lg bg-white/10 p-1.5"
-                  >
-                    <ZoomIn className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex max-h-[60vh] justify-center overflow-auto rounded-2xl bg-black/35 p-3">
-                <canvas ref={pdfCanvasRef} className="rounded shadow-xl" />
-              </div>
-            </div>
-          )}
-
-          {/* Text Note Reader & Editor */}
+          {/* Text Revision Note Reader & Editor */}
           {liveResource.resourceType === 'note' && (
-            <div className="space-y-3">
+            <div className="flex flex-col flex-1 p-4 space-y-3">
               <textarea
-                rows={12}
                 value={noteDraft}
                 onChange={(e) => setNoteDraft(e.target.value)}
-                className="w-full rounded-2xl border border-[var(--sv-border-glass)] p-4 text-sm leading-relaxed focus:outline-none"
+                className="flex-1 w-full rounded-2xl border border-[var(--sv-border-glass)] p-4 text-sm leading-relaxed focus:outline-none resize-none"
                 style={{ background: 'var(--sv-input-bg)' }}
               />
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => void handleSaveNoteAndTitle()}
+                  onClick={() => void handleSaveNote()}
                   className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white"
                   style={{ background: 'var(--sv-cta-gradient)' }}
                 >
@@ -534,122 +601,87 @@ export function ResourceViewerModal({
             </div>
           )}
 
-          {/* External / YouTube / AI Conversation Link */}
+          {/* External Links / AI Threads */}
           {isExternalLink && (
-            <div className="space-y-4 rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-5">
-              {liveResource.thumbnailUrl && (
-                <img
-                  src={liveResource.thumbnailUrl}
-                  alt={liveResource.title}
-                  className="max-h-64 w-full rounded-2xl object-cover"
-                />
-              )}
+            <div className="p-6 space-y-4 max-w-lg mx-auto my-auto text-center">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 mx-auto">
+                <ResourceTypeIcon type={liveResource.resourceType} className="h-7 w-7" />
+              </div>
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-[var(--sv-text-muted)]">
-                  {liveResource.externalDomain || getResourceTypeLabel(liveResource.resourceType)}
+                <h3 className="text-base font-bold">{liveResource.title}</h3>
+                <p className="mt-1 text-xs text-[var(--sv-text-muted)]">
+                  {liveResource.externalUrl}
                 </p>
-                <h3 className="mt-1 text-lg font-bold">{liveResource.title}</h3>
-                {liveResource.description && (
-                  <p className="mt-1.5 text-sm text-[var(--sv-text-secondary)]">
-                    {liveResource.description}
-                  </p>
-                )}
-                {(liveResource.resourceType === 'chatgpt' ||
-                  liveResource.resourceType === 'gemini') && (
-                  <p className="mt-2 text-xs text-[var(--sv-text-muted)]">
-                    Saved shared conversation link (requires internet connection to open the full
-                    thread).
-                  </p>
-                )}
               </div>
               {liveResource.externalUrl && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={liveResource.externalUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white hover:brightness-110"
-                    style={{ background: 'var(--sv-cta-gradient)' }}
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                    <span>
-                      {liveResource.resourceType === 'chatgpt' ||
-                      liveResource.resourceType === 'gemini'
-                        ? 'Open Conversation'
-                        : 'Open External Link'}
-                    </span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (liveResource.externalUrl) {
-                        void navigator.clipboard.writeText(liveResource.externalUrl);
-                        setCopiedUrl(true);
-                        showToast({ kind: 'success', title: 'Link copied to clipboard' });
-                        setTimeout(() => setCopiedUrl(false), 2000);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--sv-border-glass)] bg-white/10 px-4 py-2.5 text-xs font-medium text-white hover:bg-white/15"
-                  >
-                    {copiedUrl ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>Copy Link</span>
-                      </>
-                    )}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (liveResource.externalUrl) {
+                      window.open(liveResource.externalUrl, '_blank');
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white"
+                  style={{ background: 'var(--sv-cta-gradient)' }}
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  <span>Open Link / App</span>
+                </button>
               )}
             </div>
           )}
 
-          {/* Other Documents / Presentations fallback preview */}
+          {/* Other Documents / Presentations Fallback */}
           {(liveResource.resourceType === 'document' ||
             liveResource.resourceType === 'presentation') &&
             blobUrl && (
-              <div className="rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-8 text-center">
-                <ResourceTypeIcon
-                  type={liveResource.resourceType}
-                  className="mx-auto h-12 w-12"
-                />
-                <p className="mt-3 text-sm font-medium">{liveResource.originalFilename}</p>
+              <div className="p-8 text-center max-w-md mx-auto my-auto">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 mx-auto mb-3">
+                  <ResourceTypeIcon type={liveResource.resourceType} className="h-7 w-7" />
+                </div>
+                <h3 className="text-base font-bold">{liveResource.title}</h3>
                 <p className="mt-1 text-xs text-[var(--sv-text-muted)]">
-                  {formatFileSize(liveResource.fileSize)} • Ready to download and open locally
+                  {liveResource.originalFilename} • {formatFileSize(liveResource.fileSize)}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => void handleDownload()}
-                  className="mt-4 inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold text-white"
-                  style={{ background: 'var(--sv-cta-gradient)' }}
-                >
-                  <Download className="h-4 w-4" />
-                  <span>Download Original File</span>
-                </button>
+                <div className="mt-5 flex justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenExternal}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500/20 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/30"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    <span>Open in Browser</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownload()}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white"
+                    style={{ background: 'var(--sv-cta-gradient)' }}
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>Download</span>
+                  </button>
+                </div>
               </div>
             )}
         </div>
 
-        {/* Delete confirmation overlay */}
+        {/* Delete Confirmation Bar */}
         {confirmDelete && (
-          <div className="border-t border-rose-400/30 bg-rose-950/70 px-5 py-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
-            <span>Permanently delete &ldquo;{liveResource.title}&rdquo;?</span>
+          <div className="border-t border-rose-400/30 bg-rose-950/80 px-4 py-3 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <span>Delete &ldquo;{liveResource.title}&rdquo;?</span>
             <div className="flex gap-2">
               <button
                 type="button"
                 onClick={() => setConfirmDelete(false)}
-                className="rounded-lg border border-white/20 px-3 py-1.5"
+                className="rounded-lg border border-white/20 px-3 py-1 text-white hover:bg-white/10"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={() => void handleDelete()}
-                className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white"
+                className="rounded-lg bg-rose-600 px-3 py-1 font-semibold text-white hover:bg-rose-500"
               >
                 Confirm Delete
               </button>
