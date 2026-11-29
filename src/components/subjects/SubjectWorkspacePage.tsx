@@ -4,9 +4,12 @@ import {
   ArrowLeft,
   Download,
   ExternalLink,
+  Eye,
   Plus,
+  Smartphone,
   Star,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useToast } from '../../contexts/ToastContext';
 import { useWorkspace } from '../../contexts/WorkspaceContext';
@@ -37,6 +40,8 @@ export function SubjectWorkspacePage({
   } = useWorkspace();
   const { showToast } = useToast();
 
+  const [docActionResource, setDocActionResource] = useState<Resource | null>(null);
+  const [openingApp, setOpeningApp] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const subject = subjects.find((s) => s.id === subjectId);
@@ -70,7 +75,8 @@ export function SubjectWorkspacePage({
   /**
    * Direct, intelligent click handler:
    * 1. Links (YouTube, ChatGPT, Gemini, Web) -> Directly opens external app/tab
-   * 2. Photos, PDFs, Documents, Notes -> Directly opens smooth full-screen reader/viewer
+   * 2. Photos & Notes -> Directly opens full photo viewer / note reader
+   * 3. PDFs & Docs -> Opens 3-option chooser: (1) Phone apps (Drive, Files), (2) StudyVault viewer, (3) Download
    */
   const handleResourceClick = (res: Resource) => {
     // 1. External Links -> Immediately launch in new tab / native app
@@ -86,8 +92,63 @@ export function SubjectWorkspacePage({
       }
     }
 
-    // 2. Photos, PDFs, and Notes -> Directly open in smooth viewer!
-    onOpenResource(res);
+    // 2. Photos & Notes -> Directly open in viewer / note editor
+    if (res.resourceType === 'image' || res.resourceType === 'note') {
+      onOpenResource(res);
+      return;
+    }
+
+    // 3. PDFs, Documents, Presentations -> Open the 3-option chooser
+    setDocActionResource(res);
+  };
+
+  /**
+   * Option 1: Open with Phone Apps (Drive, Files, Adobe Acrobat, Docs)
+   * Uses native mobile Web Share API so Android/iOS shows system viewer options.
+   * If on desktop or share unsupported, cleanly opens file blob in browser.
+   */
+  const handleOpenWithApps = async (res: Resource) => {
+    setOpeningApp(true);
+    try {
+      const blob = await getResourceBlob(res);
+      if (!blob) {
+        showToast({
+          kind: 'error',
+          title: 'File unavailable offline',
+          description: 'Could not fetch file binary from storage.',
+        });
+        return;
+      }
+
+      const fileName = res.originalFilename || `${res.title}.pdf`;
+      const mimeType = blob.type || 'application/pdf';
+      const file = new File([blob], fileName, { type: mimeType });
+
+      // Check if native Android/iOS share target can open the file
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try {
+          await navigator.share({
+            files: [file],
+            title: res.title,
+          });
+          setDocActionResource(null);
+          return;
+        } catch (err: unknown) {
+          if (err instanceof Error && err.name === 'AbortError') {
+            return;
+          }
+        }
+      }
+
+      // Fallback: Open file blob in new tab (prompts Drive/PDF Viewer on Android or opens in browser)
+      const fileUrl = URL.createObjectURL(blob);
+      window.open(fileUrl, '_blank');
+      setDocActionResource(null);
+    } catch {
+      showToast({ kind: 'error', title: 'Could not open file in apps' });
+    } finally {
+      setOpeningApp(false);
+    }
   };
 
   /**
@@ -311,6 +372,112 @@ export function SubjectWorkspacePage({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* 3-Option Action Sheet for Documents/PDFs */}
+      {docActionResource && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
+          onClick={() => setDocActionResource(null)}
+        >
+          <div
+            className="sv-modal-panel sv-backdrop w-full max-w-md rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl border border-[var(--sv-border-glass)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/10">
+                  <ResourceTypeIcon type={docActionResource.resourceType} className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-bold text-white">
+                    {docActionResource.title}
+                  </h3>
+                  <p className="truncate text-xs text-[var(--sv-text-muted)]">
+                    {getResourceTypeLabel(docActionResource.resourceType)} •{' '}
+                    {formatFileSize(docActionResource.fileSize) || 'Document'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDocActionResource(null)}
+                aria-label="Close"
+                className="rounded-xl p-2 text-[var(--sv-text-muted)] hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* The 3 Options */}
+            <div className="mt-4 space-y-2.5 text-xs">
+              {/* Option 1: Mobile Native Apps (Drive, Files, Acrobat) */}
+              <button
+                type="button"
+                disabled={openingApp}
+                onClick={() => void handleOpenWithApps(docActionResource)}
+                className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-indigo-400/30 bg-indigo-500/15 p-3.5 text-left font-medium text-white hover:bg-indigo-500/25 active:scale-[0.99]"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/30 text-indigo-200">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm text-indigo-100">
+                    {openingApp ? 'Opening Apps...' : '1. Open with Phone Apps'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-indigo-200/80">
+                    Google Drive, Files, Adobe Acrobat, or system viewer
+                  </p>
+                </div>
+              </button>
+
+              {/* Option 2: StudyVault Viewer */}
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenResource(docActionResource);
+                  setDocActionResource(null);
+                }}
+                className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-3.5 text-left font-medium text-white hover:bg-white/10 active:scale-[0.99]"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-purple-500/20 text-purple-200">
+                  <Eye className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm text-white">
+                    2. StudyVault Viewer
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--sv-text-muted)]">
+                    Smooth continuous Google Drive-style reader with zoom & full-screen
+                  </p>
+                </div>
+              </button>
+
+              {/* Option 3: Download to Device */}
+              <button
+                type="button"
+                onClick={() => {
+                  void handleDownload(docActionResource);
+                  setDocActionResource(null);
+                }}
+                className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-3.5 text-left font-medium text-white hover:bg-white/10 active:scale-[0.99]"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
+                  <Download className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm text-white">
+                    3. Download File
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--sv-text-muted)]">
+                    Save a copy directly to your phone or computer storage
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
