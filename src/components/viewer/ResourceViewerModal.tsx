@@ -119,7 +119,7 @@ function PdfPageItem({
   }, [pdfDoc, pageNum, zoom, containerWidth]);
 
   return (
-    <div className="my-3 flex flex-col items-center w-full">
+    <div className="my-3 flex flex-col items-center w-max min-w-full">
       <div
         className="relative overflow-hidden rounded-lg bg-white shadow-2xl transition-all"
         style={{
@@ -142,7 +142,7 @@ function PdfPageItem({
 }
 
 /**
- * Continuous multi-page PDF viewer with smooth vertical scrolling (Google Drive style)
+ * Continuous multi-page PDF viewer with smooth vertical scrolling & multi-touch pinch-to-zoom
  */
 function PdfContinuousViewer({
   pdfDoc,
@@ -150,17 +150,24 @@ function PdfContinuousViewer({
   onZoomIn,
   onZoomOut,
   onResetZoom,
+  onSetZoom,
 }: {
   pdfDoc: PdfDocWrapper;
   zoom: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onResetZoom: () => void;
+  onSetZoom: (newZoom: number) => void;
 }) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 600,
   );
+  const [pinchScale, setPinchScale] = useState(1);
+  const [isPinching, setIsPinching] = useState(false);
+
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
 
   useEffect(() => {
     const updateWidth = () => {
@@ -175,6 +182,82 @@ function PdfContinuousViewer({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
+  // Multi-touch Pinch to Zoom & Double-Tap Listener
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    let touchStartDist = 0;
+    let initialZoom = 1;
+    let lastFactor = 1;
+    let lastTapTime = 0;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        touchStartDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        initialZoom = zoomRef.current;
+        lastFactor = 1;
+        setIsPinching(true);
+      } else if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTapTime < 320) {
+          if (e.cancelable) e.preventDefault();
+          if (zoomRef.current > 1.2) {
+            onResetZoom();
+          } else {
+            onSetZoom(2.0);
+          }
+          lastTapTime = 0;
+          return;
+        }
+        lastTapTime = now;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && touchStartDist > 0) {
+        if (e.cancelable) e.preventDefault();
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        if (touchStartDist > 0) {
+          const factor = currentDist / touchStartDist;
+          lastFactor = factor;
+          setPinchScale(factor);
+        }
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && touchStartDist > 0) {
+        touchStartDist = 0;
+        setIsPinching(false);
+        const finalZoom = Math.min(
+          3.5,
+          Math.max(0.6, Number((initialZoom * lastFactor).toFixed(2))),
+        );
+        setPinchScale(1);
+        if (Math.abs(finalZoom - initialZoom) > 0.05) {
+          onSetZoom(finalZoom);
+        }
+      }
+    };
+
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd);
+    container.addEventListener('touchcancel', handleTouchEnd);
+
+    return () => {
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, [onResetZoom, onSetZoom]);
+
   const pageNumbers = useMemo(
     () => Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1),
     [pdfDoc.numPages],
@@ -185,10 +268,19 @@ function PdfContinuousViewer({
       {/* Scrollable multi-page document body */}
       <div
         ref={scrollContainerRef}
-        className="flex-1 overflow-y-auto px-2 py-4 sm:px-4 touch-pan-y"
-        style={{ WebkitOverflowScrolling: 'touch' }}
+        className="flex-1 overflow-auto px-2 py-4 sm:px-4"
+        style={{
+          WebkitOverflowScrolling: 'touch',
+          touchAction: isPinching ? 'none' : 'pan-x pan-y',
+        }}
       >
-        <div className="mx-auto flex flex-col items-center max-w-4xl">
+        <div
+          className="mx-auto flex flex-col items-center min-w-full w-max origin-top transition-transform"
+          style={{
+            transform: `scale(${pinchScale})`,
+            transition: isPinching ? 'none' : 'transform 0.15s ease-out',
+          }}
+        >
           {pageNumbers.map((pageNum) => (
             <PdfPageItem
               key={pageNum}
@@ -216,7 +308,7 @@ function PdfContinuousViewer({
           onClick={onResetZoom}
           className="px-1.5 font-mono text-[11px] font-semibold text-sky-300 hover:text-white"
         >
-          {Math.round(zoom * 100)}%
+          {Math.round(zoom * pinchScale * 100)}%
         </button>
         <button
           type="button"
@@ -231,6 +323,149 @@ function PdfContinuousViewer({
           {pdfDoc.numPages} {pdfDoc.numPages === 1 ? 'page' : 'pages'}
         </span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Image Viewer with two-finger pinch-to-zoom, pan drag, and double-tap zoom
+ */
+function ImagePinchViewer({
+  src,
+  alt,
+  zoom,
+  onZoomChange,
+  onResetZoom,
+}: {
+  src: string;
+  alt: string;
+  zoom: number;
+  onZoomChange: (z: number) => void;
+  onResetZoom: () => void;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [pinchScale, setPinchScale] = useState(1);
+  const [isPinching, setIsPinching] = useState(false);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const panRef = useRef(panOffset);
+  panRef.current = panOffset;
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let touchStartDist = 0;
+    let initialZoom = 1;
+    let lastFactor = 1;
+    let lastTapTime = 0;
+    let startPanX = 0;
+    let startPanY = 0;
+    let isPanning = false;
+
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        isPanning = false;
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        touchStartDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        initialZoom = zoomRef.current;
+        lastFactor = 1;
+        setIsPinching(true);
+      } else if (e.touches.length === 1) {
+        const now = Date.now();
+        if (now - lastTapTime < 320) {
+          if (e.cancelable) e.preventDefault();
+          if (zoomRef.current > 1.2) {
+            onResetZoom();
+            setPanOffset({ x: 0, y: 0 });
+          } else {
+            onZoomChange(2.5);
+          }
+          lastTapTime = 0;
+          return;
+        }
+        lastTapTime = now;
+
+        if (zoomRef.current > 1) {
+          isPanning = true;
+          startPanX = e.touches[0].clientX - panRef.current.x;
+          startPanY = e.touches[0].clientY - panRef.current.y;
+        }
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && touchStartDist > 0) {
+        if (e.cancelable) e.preventDefault();
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        const factor = currentDist / touchStartDist;
+        lastFactor = factor;
+        setPinchScale(factor);
+      } else if (e.touches.length === 1 && isPanning && zoomRef.current > 1) {
+        if (e.cancelable) e.preventDefault();
+        const currentX = e.touches[0].clientX - startPanX;
+        const currentY = e.touches[0].clientY - startPanY;
+        setPanOffset({ x: currentX, y: currentY });
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && touchStartDist > 0) {
+        touchStartDist = 0;
+        setIsPinching(false);
+        const finalZoom = Math.min(
+          4.0,
+          Math.max(0.5, Number((initialZoom * lastFactor).toFixed(2))),
+        );
+        setPinchScale(1);
+        if (Math.abs(finalZoom - initialZoom) > 0.05) {
+          onZoomChange(finalZoom);
+        }
+        if (finalZoom <= 1) {
+          setPanOffset({ x: 0, y: 0 });
+        }
+      }
+      if (e.touches.length === 0) {
+        isPanning = false;
+      }
+    };
+
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd);
+    container.addEventListener('touchcancel', handleTouchEnd);
+
+    return () => {
+      container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchEnd);
+    };
+  }, [onResetZoom, onZoomChange]);
+
+  const activeScale = zoom * pinchScale;
+
+  return (
+    <div
+      ref={containerRef}
+      className="flex-1 flex items-center justify-center overflow-hidden rounded-2xl bg-black/60 p-2 relative select-none touch-none"
+    >
+      <img
+        src={src}
+        alt={alt}
+        style={{
+          transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${activeScale})`,
+          transformOrigin: 'center center',
+          transition: isPinching ? 'none' : 'transform 0.15s ease-out',
+        }}
+        className="max-h-full max-w-full rounded-lg object-contain pointer-events-none select-none"
+        draggable={false}
+      />
     </div>
   );
 }
@@ -505,18 +740,19 @@ export function ResourceViewerModal({
             </div>
           )}
 
-          {/* Continuous Multi-Page PDF Viewer (Google Drive Style) */}
+          {/* Continuous Multi-Page PDF Viewer (Google Drive Style with Pinch-to-Zoom) */}
           {liveResource.resourceType === 'pdf' && pdfDoc && (
             <PdfContinuousViewer
               pdfDoc={pdfDoc}
               zoom={zoom}
-              onZoomIn={() => setZoom((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
-              onZoomOut={() => setZoom((z) => Math.max(0.6, Number((z - 0.2).toFixed(2))))}
+              onZoomIn={() => setZoom((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))))}
+              onZoomOut={() => setZoom((z) => Math.max(0.6, Number((z - 0.25).toFixed(2))))}
               onResetZoom={() => setZoom(1)}
+              onSetZoom={(newZoom) => setZoom(newZoom)}
             />
           )}
 
-          {/* Full Photo / Image Viewer */}
+          {/* Full Photo / Image Viewer with Pinch-to-Zoom & Pan */}
           {liveResource.resourceType === 'image' && blobUrl && (
             <div className="flex flex-col flex-1 h-full w-full overflow-hidden bg-black/40 p-3 sm:p-4">
               <div className="flex items-center justify-between pb-2 text-xs">
@@ -529,12 +765,16 @@ export function ResourceViewerModal({
                   >
                     <ZoomOut className="h-4 w-4" />
                   </button>
-                  <span className="font-mono text-[11px] text-gray-300">
-                    {Math.round(zoom * 100)}%
-                  </span>
                   <button
                     type="button"
-                    onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                    onClick={() => setZoom(1)}
+                    className="font-mono text-[11px] text-gray-300 hover:text-white px-1"
+                  >
+                    {Math.round(zoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
                     className="rounded-xl bg-white/10 p-1.5 hover:bg-white/15"
                     aria-label="Zoom in"
                   >
@@ -567,14 +807,13 @@ export function ResourceViewerModal({
                 )}
               </div>
 
-              <div className="flex-1 flex items-center justify-center overflow-auto rounded-2xl bg-black/50 p-2">
-                <img
-                  src={blobUrl}
-                  alt={liveResource.title}
-                  style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
-                  className="max-h-full max-w-full rounded-lg object-contain transition-transform"
-                />
-              </div>
+              <ImagePinchViewer
+                src={blobUrl}
+                alt={liveResource.title}
+                zoom={zoom}
+                onZoomChange={(newZoom) => setZoom(newZoom)}
+                onResetZoom={() => setZoom(1)}
+              />
             </div>
           )}
 
