@@ -43,29 +43,29 @@ interface ResourceViewerModalProps {
 /**
  * Individual PDF Page Canvas rendered with lazy-loading & retina sharpness
  */
+/**
+ * Individual PDF Page Canvas rendered with lazy-loading & retina sharpness
+ */
 const PdfPageItem = function PdfPageItem({
   pdfDoc,
   pageNum,
-  zoom,
   containerWidth,
 }: {
   pdfDoc: PdfDocWrapper;
   pageNum: number;
-  zoom: number;
   containerWidth: number;
 }) {
   const itemRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isVisible, setIsVisible] = useState(pageNum === 1);
+  const [isVisible, setIsVisible] = useState(pageNum <= 3);
   const [rendered, setRendered] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(1.414);
 
   const padding = containerWidth < 640 ? 16 : 48;
   const baseWidth = Math.max(280, containerWidth - padding);
 
-  // Lazy loading: Only render canvas when page is near viewport (within 600px)
   useEffect(() => {
-    if (pageNum === 1) {
+    if (pageNum <= 3) {
       setIsVisible(true);
       return;
     }
@@ -82,14 +82,13 @@ const PdfPageItem = function PdfPageItem({
           observer.disconnect();
         }
       },
-      { rootMargin: '600px 0px' },
+      { rootMargin: '1000px 0px' },
     );
 
     observer.observe(el);
     return () => observer.disconnect();
   }, [pageNum]);
 
-  // Render canvas once when visible
   useEffect(() => {
     if (!isVisible || rendered) return;
 
@@ -146,15 +145,14 @@ const PdfPageItem = function PdfPageItem({
     };
   }, [isVisible, rendered, pdfDoc, pageNum, baseWidth]);
 
-  const displayWidth = Math.round(baseWidth * zoom);
-  const displayHeight = Math.round(baseWidth * aspectRatio * zoom);
+  const displayHeight = Math.round(baseWidth * aspectRatio);
 
   return (
-    <div ref={itemRef} className="my-2.5 flex flex-col items-center w-full">
+    <div ref={itemRef} className="my-2.5 flex flex-col items-center w-full select-none">
       <div
         className="relative overflow-hidden rounded-lg bg-white shadow-2xl"
         style={{
-          width: `${displayWidth}px`,
+          width: `${baseWidth}px`,
           height: `${displayHeight}px`,
         }}
       >
@@ -165,10 +163,10 @@ const PdfPageItem = function PdfPageItem({
         )}
         <canvas
           ref={canvasRef}
-          className={`block w-full h-full object-contain ${rendered ? 'opacity-100' : 'opacity-0'}`}
+          className={`block w-full h-full object-contain pointer-events-none select-none ${rendered ? 'opacity-100' : 'opacity-0'}`}
         />
       </div>
-      <span className="mt-1.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-gray-300 backdrop-blur-sm">
+      <span className="mt-1.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-gray-300 backdrop-blur-sm pointer-events-none">
         Page {pageNum} of {pdfDoc.numPages}
       </span>
     </div>
@@ -176,7 +174,8 @@ const PdfPageItem = function PdfPageItem({
 };
 
 /**
- * Continuous multi-page PDF viewer with NATIVE fast momentum scrolling and 120fps GPU pinch-to-zoom
+ * 60fps/120fps GPU-accelerated Continuous Multi-Page PDF Viewer
+ * with mathematically exact focal-point pinch-to-zoom and kinetic momentum
  */
 function PdfContinuousViewer({
   pdfDoc,
@@ -186,18 +185,72 @@ function PdfContinuousViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const zoomPillRef = useRef<HTMLSpanElement>(null);
-  const [zoom, setZoom] = useState(1);
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
 
   const [containerWidth, setContainerWidth] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerWidth : 600,
   );
 
+  const padding = containerWidth < 640 ? 16 : 48;
+  const baseWidth = Math.max(280, containerWidth - padding);
+
+  // Direct GPU transform state: { x, y, scale }
+  const transformRef = useRef({ x: 0, y: 0, scale: 1.0 });
+
+  const applyTransform = (smooth = false) => {
+    if (!contentRef.current) return;
+    contentRef.current.style.transition = smooth
+      ? 'transform 0.22s cubic-bezier(0.16, 1, 0.3, 1)'
+      : 'none';
+    const { x, y, scale } = transformRef.current;
+    contentRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+    if (zoomPillRef.current) {
+      zoomPillRef.current.textContent = `${Math.round(scale * 100)}%`;
+    }
+  };
+
+  const getBounds = (s: number) => {
+    const container = containerRef.current;
+    const content = contentRef.current;
+    const containerW = container ? container.clientWidth : window.innerWidth;
+    const containerH = container ? container.clientHeight : window.innerHeight;
+    const contentW = baseWidth;
+    const contentH = content ? content.offsetHeight : containerH * 1.5;
+
+    const scaledW = contentW * s;
+    const scaledH = contentH * s;
+
+    let minX: number;
+    let maxX: number;
+    if (scaledW > containerW) {
+      minX = containerW - scaledW;
+      maxX = 0;
+    } else {
+      minX = (containerW - scaledW) / 2;
+      maxX = (containerW - scaledW) / 2;
+    }
+
+    let minY: number;
+    let maxY: number;
+    if (scaledH > containerH) {
+      minY = containerH - scaledH;
+      maxY = 0;
+    } else {
+      minY = (containerH - scaledH) / 2;
+      maxY = (containerH - scaledH) / 2;
+    }
+
+    return { minX, maxX, minY, maxY };
+  };
+
   useEffect(() => {
     const updateWidth = () => {
       if (containerRef.current) {
-        setContainerWidth(containerRef.current.clientWidth);
+        const w = containerRef.current.clientWidth;
+        setContainerWidth(w);
+        const pad = w < 640 ? 16 : 48;
+        const bW = Math.max(280, w - pad);
+        transformRef.current.x = (w - bW) / 2;
+        applyTransform(false);
       }
     };
     updateWidth();
@@ -205,145 +258,325 @@ function PdfContinuousViewer({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  // 120fps GPU Focal-Point Pinch-to-Zoom & Double-Tap
+  // Multi-touch gestures & Inertia Panning
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    let initialDist = 0;
-    let startZoom = 1;
     let isPinching = false;
-    let focalPoint = { x: 0, y: 0 };
-    let lastFactor = 1;
+    let startDist = 0;
+    let startScale = 1;
+    let startX = 0;
+    let startY = 0;
+    let startFocalX = 0;
+    let startFocalY = 0;
+    let lastTouchX = 0;
+    let lastTouchY = 0;
+    let lastTouchTime = 0;
     let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let velocityX = 0;
+    let velocityY = 0;
+    let animId: number | null = null;
 
-    const onPinchMove = (e: TouchEvent) => {
-      if (e.touches.length === 2 && initialDist > 0 && contentRef.current) {
-        if (e.cancelable) e.preventDefault();
-        const t1 = e.touches[0];
-        const t2 = e.touches[1];
-        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-        const factor = currentDist / initialDist;
-        lastFactor = factor;
-
-        // Instant GPU scale centered around the exact focal point between user's fingers
-        contentRef.current.style.transition = 'none';
-        contentRef.current.style.transformOrigin = `${focalPoint.x}px ${focalPoint.y}px`;
-        contentRef.current.style.transform = `scale(${factor})`;
-
-        if (zoomPillRef.current) {
-          const previewZoom = Math.min(3.5, Math.max(1.0, startZoom * factor));
-          zoomPillRef.current.textContent = `${Math.round(previewZoom * 100)}%`;
-        }
-      }
-    };
-
-    const onPinchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2 && isPinching) {
-        isPinching = false;
-        initialDist = 0;
-        window.removeEventListener('touchmove', onPinchMove);
-        window.removeEventListener('touchend', onPinchEnd);
-        window.removeEventListener('touchcancel', onPinchEnd);
-
-        const content = contentRef.current;
-        if (!content) return;
-
-        // Reset GPU transform
-        content.style.transition = 'none';
-        content.style.transform = 'none';
-
-        const finalZoom = Math.min(3.5, Math.max(1.0, Number((startZoom * lastFactor).toFixed(2))));
-        if (Math.abs(finalZoom - startZoom) > 0.04) {
-          const ratio = finalZoom / startZoom;
-          const currentScrollLeft = container.scrollLeft;
-          const currentScrollTop = container.scrollTop;
-
-          const newScrollLeft = Math.max(0, focalPoint.x * ratio - (focalPoint.x - currentScrollLeft));
-          const newScrollTop = Math.max(0, focalPoint.y * ratio - (focalPoint.y - currentScrollTop));
-
-          setZoom(finalZoom);
-
-          requestAnimationFrame(() => {
-            container.scrollLeft = newScrollLeft;
-            container.scrollTop = newScrollTop;
-          });
-        }
+    const stopMomentum = () => {
+      if (animId !== null) {
+        cancelAnimationFrame(animId);
+        animId = null;
       }
     };
 
     const handleTouchStart = (e: TouchEvent) => {
+      stopMomentum();
+      const rect = container.getBoundingClientRect();
+
       if (e.touches.length === 2) {
         isPinching = true;
         const t1 = e.touches[0];
         const t2 = e.touches[1];
-        initialDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-        startZoom = zoomRef.current;
-        lastFactor = 1;
-
-        const rect = container.getBoundingClientRect();
-        const screenFocalX = (t1.clientX + t2.clientX) / 2;
-        const screenFocalY = (t1.clientY + t2.clientY) / 2;
-        focalPoint = {
-          x: screenFocalX - rect.left + container.scrollLeft,
-          y: screenFocalY - rect.top + container.scrollTop,
-        };
-
-        window.addEventListener('touchmove', onPinchMove, { passive: false });
-        window.addEventListener('touchend', onPinchEnd, { passive: true });
-        window.addEventListener('touchcancel', onPinchEnd, { passive: true });
-      } else if (e.touches.length === 1 && !isPinching) {
-        const now = Date.now();
+        startDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        startScale = transformRef.current.scale;
+        startX = transformRef.current.x;
+        startY = transformRef.current.y;
+        startFocalX = (t1.clientX + t2.clientX) / 2 - rect.left;
+        startFocalY = (t1.clientY + t2.clientY) / 2 - rect.top;
+      } else if (e.touches.length === 1) {
+        isPinching = false;
         const t = e.touches[0];
-        if (now - lastTapTime < 280) {
-          const rect = container.getBoundingClientRect();
-          const tapX = t.clientX - rect.left + container.scrollLeft;
-          const tapY = t.clientY - rect.top + container.scrollTop;
+        lastTouchX = t.clientX;
+        lastTouchY = t.clientY;
+        lastTouchTime = Date.now();
+        velocityX = 0;
+        velocityY = 0;
 
-          if (zoomRef.current > 1.2) {
-            setZoom(1.0);
+        const now = Date.now();
+        const tapDist = Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY);
+        if (now - lastTapTime < 280 && tapDist < 35) {
+          if (e.cancelable) e.preventDefault();
+          const currentScale = transformRef.current.scale;
+          if (currentScale > 1.2) {
+            const bounds = getBounds(1.0);
+            transformRef.current = {
+              scale: 1.0,
+              x: bounds.minX,
+              y: Math.min(bounds.maxY, Math.max(bounds.minY, transformRef.current.y)),
+            };
+            applyTransform(true);
           } else {
-            setZoom(2.0);
-            setTimeout(() => {
-              const targetX = tapX * 2.0 - container.clientWidth / 2;
-              const targetY = tapY * 2.0 - container.clientHeight / 2;
-              container.scrollTo({
-                left: Math.max(0, targetX),
-                top: Math.max(0, targetY),
-                behavior: 'smooth',
-              });
-            }, 40);
+            const tapX = t.clientX - rect.left;
+            const tapY = t.clientY - rect.top;
+            const newScale = 2.2;
+            const newX = tapX - (tapX - transformRef.current.x) * (newScale / currentScale);
+            const newY = tapY - (tapY - transformRef.current.y) * (newScale / currentScale);
+            const bounds = getBounds(newScale);
+            transformRef.current = {
+              scale: newScale,
+              x: Math.min(bounds.maxX, Math.max(bounds.minX, newX)),
+              y: Math.min(bounds.maxY, Math.max(bounds.minY, newY)),
+            };
+            applyTransform(true);
           }
           lastTapTime = 0;
           return;
         }
         lastTapTime = now;
+        lastTapX = t.clientX;
+        lastTapY = t.clientY;
+      }
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+      const rect = container.getBoundingClientRect();
+
+      if (e.touches.length === 2 && isPinching && startDist > 0) {
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        const currentFocalX = (t1.clientX + t2.clientX) / 2 - rect.left;
+        const currentFocalY = (t1.clientY + t2.clientY) / 2 - rect.top;
+
+        const factor = currentDist / startDist;
+        const newScale = Math.min(4.0, Math.max(0.85, startScale * factor));
+
+        // Exact focal point tracking: The point between fingers remains stationary!
+        const newX = currentFocalX - (startFocalX - startX) * (newScale / startScale) + (currentFocalX - startFocalX);
+        const newY = currentFocalY - (startFocalY - startY) * (newScale / startScale) + (currentFocalY - startFocalY);
+
+        transformRef.current = { scale: newScale, x: newX, y: newY };
+        applyTransform(false);
+      } else if (e.touches.length === 1 && !isPinching) {
+        const t = e.touches[0];
+        const now = Date.now();
+        const dt = Math.max(1, now - lastTouchTime);
+        const dx = t.clientX - lastTouchX;
+        const dy = t.clientY - lastTouchY;
+
+        velocityX = velocityX * 0.4 + (dx / dt) * 16 * 0.6;
+        velocityY = velocityY * 0.4 + (dy / dt) * 16 * 0.6;
+
+        lastTouchX = t.clientX;
+        lastTouchY = t.clientY;
+        lastTouchTime = now;
+
+        const scale = transformRef.current.scale;
+        const bounds = getBounds(scale);
+
+        let nextX = transformRef.current.x + dx;
+        let nextY = transformRef.current.y + dy;
+
+        // Rubber-band resistance when dragging beyond bounds
+        if (nextX < bounds.minX) {
+          const over = bounds.minX - nextX;
+          nextX = bounds.minX - over * 0.35;
+        } else if (nextX > bounds.maxX) {
+          const over = nextX - bounds.maxX;
+          nextX = bounds.maxX + over * 0.35;
+        }
+
+        if (nextY < bounds.minY) {
+          const over = bounds.minY - nextY;
+          nextY = bounds.minY - over * 0.35;
+        } else if (nextY > bounds.maxY) {
+          const over = nextY - bounds.maxY;
+          nextY = bounds.maxY + over * 0.35;
+        }
+
+        transformRef.current.x = nextX;
+        transformRef.current.y = nextY;
+        applyTransform(false);
+      }
+    };
+
+    const handleTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && isPinching) {
+        isPinching = false;
+        startDist = 0;
+      }
+
+      if (e.touches.length === 0) {
+        let { scale, x, y } = transformRef.current;
+
+        // If pinched smaller than 1.0x, rubber band back to 1.0x
+        if (scale < 1.0) {
+          scale = 1.0;
+          const bounds = getBounds(1.0);
+          x = bounds.minX;
+          y = Math.min(bounds.maxY, Math.max(bounds.minY, y));
+          transformRef.current = { scale, x, y };
+          applyTransform(true);
+          return;
+        }
+
+        if (scale > 3.5) {
+          scale = 3.5;
+        }
+
+        const bounds = getBounds(scale);
+        const clampedX = Math.min(bounds.maxX, Math.max(bounds.minX, x));
+        const clampedY = Math.min(bounds.maxY, Math.max(bounds.minY, y));
+
+        if (x !== clampedX || y !== clampedY || scale !== transformRef.current.scale) {
+          transformRef.current = { scale, x: clampedX, y: clampedY };
+          applyTransform(true);
+          return;
+        }
+
+        // Kinetic Momentum Fling
+        if (Math.hypot(velocityX, velocityY) > 1.5) {
+          let vx = velocityX;
+          let vy = velocityY;
+
+          const step = () => {
+            vx *= 0.94;
+            vy *= 0.94;
+
+            let curX = transformRef.current.x + vx;
+            let curY = transformRef.current.y + vy;
+
+            if (curX < bounds.minX) {
+              curX = bounds.minX;
+              vx = 0;
+            } else if (curX > bounds.maxX) {
+              curX = bounds.maxX;
+              vx = 0;
+            }
+
+            if (curY < bounds.minY) {
+              curY = bounds.minY;
+              vy = 0;
+            } else if (curY > bounds.maxY) {
+              curY = bounds.maxY;
+              vy = 0;
+            }
+
+            transformRef.current.x = curX;
+            transformRef.current.y = curY;
+            applyTransform(false);
+
+            if (Math.hypot(vx, vy) > 0.4) {
+              animId = requestAnimationFrame(step);
+            } else {
+              animId = null;
+            }
+          };
+          animId = requestAnimationFrame(step);
+        }
       }
     };
 
     const handleWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = container.getBoundingClientRect();
+      const currentScale = transformRef.current.scale;
+
       if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
         const delta = e.deltaY > 0 ? -0.15 : 0.15;
-        setZoom((z) => Math.min(3.5, Math.max(1.0, Number((z + delta).toFixed(2)))));
+        const newScale = Math.min(3.5, Math.max(1.0, Number((currentScale + delta).toFixed(2))));
+        const focalX = e.clientX - rect.left;
+        const focalY = e.clientY - rect.top;
+        const newX = focalX - (focalX - transformRef.current.x) * (newScale / currentScale);
+        const newY = focalY - (focalY - transformRef.current.y) * (newScale / currentScale);
+        const bounds = getBounds(newScale);
+        transformRef.current = {
+          scale: newScale,
+          x: Math.min(bounds.maxX, Math.max(bounds.minX, newX)),
+          y: Math.min(bounds.maxY, Math.max(bounds.minY, newY)),
+        };
+        applyTransform(false);
+      } else {
+        const scale = transformRef.current.scale;
+        const bounds = getBounds(scale);
+        const nextY = Math.min(bounds.maxY, Math.max(bounds.minY, transformRef.current.y - e.deltaY));
+        const nextX = Math.min(bounds.maxX, Math.max(bounds.minX, transformRef.current.x - e.deltaX));
+        transformRef.current.y = nextY;
+        transformRef.current.x = nextX;
+        applyTransform(false);
       }
     };
 
-    container.addEventListener('touchstart', handleTouchStart, { passive: true });
+    container.addEventListener('touchstart', handleTouchStart, { passive: false });
+    container.addEventListener('touchmove', handleTouchMove, { passive: false });
+    container.addEventListener('touchend', handleTouchEnd);
+    container.addEventListener('touchcancel', handleTouchEnd);
     container.addEventListener('wheel', handleWheel, { passive: false });
 
     return () => {
       container.removeEventListener('touchstart', handleTouchStart);
+      container.removeEventListener('touchmove', handleTouchMove);
+      container.removeEventListener('touchend', handleTouchEnd);
+      container.removeEventListener('touchcancel', handleTouchEnd);
       container.removeEventListener('wheel', handleWheel);
-      window.removeEventListener('touchmove', onPinchMove);
-      window.removeEventListener('touchend', onPinchEnd);
-      window.removeEventListener('touchcancel', onPinchEnd);
+      stopMomentum();
     };
-  }, []);
+  }, [baseWidth]);
 
-  const handleZoomIn = () => setZoom((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))));
-  const handleZoomOut = () => setZoom((z) => Math.max(1.0, Number((z - 0.25).toFixed(2))));
-  const handleResetZoom = () => setZoom(1);
+  const handleZoomIn = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    const currentScale = transformRef.current.scale;
+    const targetScale = Math.min(3.5, Number((currentScale + 0.35).toFixed(2)));
+    const focalX = container.clientWidth / 2;
+    const focalY = container.clientHeight / 2;
+    const newX = focalX - (focalX - transformRef.current.x) * (targetScale / currentScale);
+    const newY = focalY - (focalY - transformRef.current.y) * (targetScale / currentScale);
+    const bounds = getBounds(targetScale);
+    transformRef.current = {
+      scale: targetScale,
+      x: Math.min(bounds.maxX, Math.max(bounds.minX, newX)),
+      y: Math.min(bounds.maxY, Math.max(bounds.minY, newY)),
+    };
+    applyTransform(true);
+  };
+
+  const handleZoomOut = () => {
+    const container = containerRef.current;
+    if (!container) return;
+    const currentScale = transformRef.current.scale;
+    const targetScale = Math.max(1.0, Number((currentScale - 0.35).toFixed(2)));
+    const focalX = container.clientWidth / 2;
+    const focalY = container.clientHeight / 2;
+    const newX = focalX - (focalX - transformRef.current.x) * (targetScale / currentScale);
+    const newY = focalY - (focalY - transformRef.current.y) * (targetScale / currentScale);
+    const bounds = getBounds(targetScale);
+    transformRef.current = {
+      scale: targetScale,
+      x: Math.min(bounds.maxX, Math.max(bounds.minX, newX)),
+      y: Math.min(bounds.maxY, Math.max(bounds.minY, newY)),
+    };
+    applyTransform(true);
+  };
+
+  const handleResetZoom = () => {
+    const bounds = getBounds(1.0);
+    transformRef.current = {
+      scale: 1.0,
+      x: bounds.minX,
+      y: Math.min(bounds.maxY, Math.max(bounds.minY, transformRef.current.y)),
+    };
+    applyTransform(true);
+  };
 
   const pageNumbers = useMemo(
     () => Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1),
@@ -352,26 +585,25 @@ function PdfContinuousViewer({
 
   return (
     <div className="relative flex flex-col h-full w-full overflow-hidden bg-[#0a0e1a]">
-      {/* Scrollable multi-page document body with NATIVE 120Hz momentum scrolling */}
+      {/* 120fps GPU Transform Surface */}
       <div
         ref={containerRef}
-        className="flex-1 w-full h-full overflow-y-auto overflow-x-auto select-none"
-        style={{
-          WebkitOverflowScrolling: 'touch',
-          touchAction: 'pan-x pan-y',
-          overscrollBehavior: 'contain',
-        }}
+        className="flex-1 w-full h-full overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing"
       >
         <div
           ref={contentRef}
-          className="w-fit min-w-full flex flex-col items-center py-4 px-2 will-change-transform"
+          className="flex flex-col items-center py-4 px-2 will-change-transform"
+          style={{
+            transformOrigin: '0 0',
+            transform: 'translate3d(0px, 0px, 0px) scale(1)',
+            width: `${baseWidth}px`,
+          }}
         >
           {pageNumbers.map((pageNum) => (
             <PdfPageItem
               key={pageNum}
               pdfDoc={pdfDoc}
               pageNum={pageNum}
-              zoom={zoom}
               containerWidth={containerWidth}
             />
           ))}
@@ -393,7 +625,7 @@ function PdfContinuousViewer({
           onClick={handleResetZoom}
           className="px-2 font-mono text-[11px] font-semibold text-sky-300 hover:text-white"
         >
-          <span ref={zoomPillRef}>{Math.round(zoom * 100)}%</span>
+          <span ref={zoomPillRef}>100%</span>
         </button>
         <button
           type="button"
@@ -411,9 +643,6 @@ function PdfContinuousViewer({
     </div>
   );
 }
-/**
- * 60fps GPU-accelerated Image Viewer with native pinch-to-zoom and pan
- */
 function ImagePinchViewer({
   src,
   alt,
