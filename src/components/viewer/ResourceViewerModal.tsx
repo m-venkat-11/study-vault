@@ -152,7 +152,7 @@ const PdfPageItem = function PdfPageItem({
   return (
     <div ref={itemRef} className="my-2.5 flex flex-col items-center w-full">
       <div
-        className="relative overflow-hidden rounded-lg bg-white shadow-2xl transition-[width,height] duration-75"
+        className="relative overflow-hidden rounded-lg bg-white shadow-2xl"
         style={{
           width: `${displayWidth}px`,
           height: `${displayHeight}px`,
@@ -176,7 +176,7 @@ const PdfPageItem = function PdfPageItem({
 };
 
 /**
- * Continuous multi-page PDF viewer with NATIVE fast momentum scrolling and multi-touch pinch-to-zoom
+ * Continuous multi-page PDF viewer with NATIVE fast momentum scrolling and 120fps GPU pinch-to-zoom
  */
 function PdfContinuousViewer({
   pdfDoc,
@@ -184,6 +184,8 @@ function PdfContinuousViewer({
   pdfDoc: PdfDocWrapper;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const zoomPillRef = useRef<HTMLSpanElement>(null);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -203,9 +205,7 @@ function PdfContinuousViewer({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  // Multi-touch gestures & Double-tap:
-  // ZERO scroll-blocking listeners during 1-finger scrolls!
-  // Preserves 100% native 120Hz GPU momentum!
+  // 120fps GPU Focal-Point Pinch-to-Zoom & Double-Tap
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -213,46 +213,107 @@ function PdfContinuousViewer({
     let initialDist = 0;
     let startZoom = 1;
     let isPinching = false;
+    let focalPoint = { x: 0, y: 0 };
+    let lastFactor = 1;
     let lastTapTime = 0;
 
     const onPinchMove = (e: TouchEvent) => {
-      if (e.touches.length === 2 && initialDist > 0) {
+      if (e.touches.length === 2 && initialDist > 0 && contentRef.current) {
         if (e.cancelable) e.preventDefault();
         const t1 = e.touches[0];
         const t2 = e.touches[1];
         const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
         const factor = currentDist / initialDist;
-        const targetZoom = Math.min(3.5, Math.max(1.0, Number((startZoom * factor).toFixed(2))));
-        setZoom(targetZoom);
+        lastFactor = factor;
+
+        // Instant GPU scale centered around the exact focal point between user's fingers
+        contentRef.current.style.transition = 'none';
+        contentRef.current.style.transformOrigin = `${focalPoint.x}px ${focalPoint.y}px`;
+        contentRef.current.style.transform = `scale(${factor})`;
+
+        if (zoomPillRef.current) {
+          const previewZoom = Math.min(3.5, Math.max(1.0, startZoom * factor));
+          zoomPillRef.current.textContent = `${Math.round(previewZoom * 100)}%`;
+        }
       }
     };
 
     const onPinchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) {
+      if (e.touches.length < 2 && isPinching) {
         isPinching = false;
         initialDist = 0;
         window.removeEventListener('touchmove', onPinchMove);
         window.removeEventListener('touchend', onPinchEnd);
         window.removeEventListener('touchcancel', onPinchEnd);
+
+        const content = contentRef.current;
+        if (!content) return;
+
+        // Reset GPU transform
+        content.style.transition = 'none';
+        content.style.transform = 'none';
+
+        const finalZoom = Math.min(3.5, Math.max(1.0, Number((startZoom * lastFactor).toFixed(2))));
+        if (Math.abs(finalZoom - startZoom) > 0.04) {
+          const ratio = finalZoom / startZoom;
+          const currentScrollLeft = container.scrollLeft;
+          const currentScrollTop = container.scrollTop;
+
+          const newScrollLeft = Math.max(0, focalPoint.x * ratio - (focalPoint.x - currentScrollLeft));
+          const newScrollTop = Math.max(0, focalPoint.y * ratio - (focalPoint.y - currentScrollTop));
+
+          setZoom(finalZoom);
+
+          requestAnimationFrame(() => {
+            container.scrollLeft = newScrollLeft;
+            container.scrollTop = newScrollTop;
+          });
+        }
       }
     };
 
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
-        // Pinch gesture detected: attach non-passive move listener ONLY now
         isPinching = true;
         const t1 = e.touches[0];
         const t2 = e.touches[1];
         initialDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
         startZoom = zoomRef.current;
+        lastFactor = 1;
+
+        const rect = container.getBoundingClientRect();
+        const screenFocalX = (t1.clientX + t2.clientX) / 2;
+        const screenFocalY = (t1.clientY + t2.clientY) / 2;
+        focalPoint = {
+          x: screenFocalX - rect.left + container.scrollLeft,
+          y: screenFocalY - rect.top + container.scrollTop,
+        };
+
         window.addEventListener('touchmove', onPinchMove, { passive: false });
         window.addEventListener('touchend', onPinchEnd, { passive: true });
         window.addEventListener('touchcancel', onPinchEnd, { passive: true });
       } else if (e.touches.length === 1 && !isPinching) {
-        // Double-tap zoom toggle
         const now = Date.now();
+        const t = e.touches[0];
         if (now - lastTapTime < 280) {
-          setZoom((z) => (z > 1.2 ? 1.0 : 2.0));
+          const rect = container.getBoundingClientRect();
+          const tapX = t.clientX - rect.left + container.scrollLeft;
+          const tapY = t.clientY - rect.top + container.scrollTop;
+
+          if (zoomRef.current > 1.2) {
+            setZoom(1.0);
+          } else {
+            setZoom(2.0);
+            setTimeout(() => {
+              const targetX = tapX * 2.0 - container.clientWidth / 2;
+              const targetY = tapY * 2.0 - container.clientHeight / 2;
+              container.scrollTo({
+                left: Math.max(0, targetX),
+                top: Math.max(0, targetY),
+                behavior: 'smooth',
+              });
+            }, 40);
+          }
           lastTapTime = 0;
           return;
         }
@@ -260,7 +321,6 @@ function PdfContinuousViewer({
       }
     };
 
-    // Trackpad / mouse wheel zoom
     const handleWheel = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
@@ -302,7 +362,10 @@ function PdfContinuousViewer({
           overscrollBehavior: 'contain',
         }}
       >
-        <div className="mx-auto flex flex-col items-center py-4 px-2 min-w-full w-max">
+        <div
+          ref={contentRef}
+          className="w-fit min-w-full flex flex-col items-center py-4 px-2 will-change-transform"
+        >
           {pageNumbers.map((pageNum) => (
             <PdfPageItem
               key={pageNum}
@@ -330,7 +393,7 @@ function PdfContinuousViewer({
           onClick={handleResetZoom}
           className="px-2 font-mono text-[11px] font-semibold text-sky-300 hover:text-white"
         >
-          {Math.round(zoom * 100)}%
+          <span ref={zoomPillRef}>{Math.round(zoom * 100)}%</span>
         </button>
         <button
           type="button"
