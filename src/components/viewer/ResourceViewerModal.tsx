@@ -346,8 +346,16 @@ function findAnchorAtPoint(
  */
 function PdfContinuousViewer({
   pdfDoc,
+  chromeVisible,
+  onToggleChrome,
+  onHideChrome,
+  onControlsInteract,
 }: {
   pdfDoc: PdfDocWrapper;
+  chromeVisible: boolean;
+  onToggleChrome: () => void;
+  onHideChrome: () => void;
+  onControlsInteract: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -393,6 +401,14 @@ function PdfContinuousViewer({
   });
 
   const windowListenersAttachedRef = useRef(false);
+  const singleTapTimerRef = useRef<number | null>(null);
+  const lastTouchTimeRef = useRef(0);
+  const ignoreScrollUntilRef = useRef(0);
+  const chromeVisibleRef = useRef(chromeVisible);
+  chromeVisibleRef.current = chromeVisible;
+
+  const callbacksRef = useRef({ onToggleChrome, onHideChrome, onControlsInteract });
+  callbacksRef.current = { onToggleChrome, onHideChrome, onControlsInteract };
 
   // Pre-read page 1 aspect ratio immediately so slides/landscape/letter PDFs size accurately upfront
   useEffect(() => {
@@ -456,6 +472,7 @@ function PdfContinuousViewer({
         const deltaX = currentPointX - anchor.targetClientX;
         const deltaY = currentPointY - anchor.targetClientY;
 
+        ignoreScrollUntilRef.current = performance.now() + 140;
         container.scrollLeft += deltaX;
         container.scrollTop += deltaY;
       }
@@ -560,10 +577,22 @@ function PdfContinuousViewer({
       }
     };
 
+    const clearSingleTapTimer = () => {
+      if (singleTapTimerRef.current !== null) {
+        window.clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+    };
+
     const handleTouchStart = (e: TouchEvent) => {
+      lastTouchTimeRef.current = Date.now();
       if (e.touches.length >= 2) {
+        clearSingleTapTimer();
         singleTouchRef.current.wasMultiTouch = true;
         lastTapRef.current.time = 0;
+        if (chromeVisibleRef.current) {
+          callbacksRef.current.onHideChrome();
+        }
 
         if (pinchRef.current.active) return;
         if (e.cancelable) e.preventDefault();
@@ -614,7 +643,28 @@ function PdfContinuousViewer({
       }
     };
 
+    let lastKnownScrollTop = container.scrollTop;
+    let lastKnownScrollLeft = container.scrollLeft;
+
+    const handleScroll = () => {
+      const currentTop = container.scrollTop;
+      const currentLeft = container.scrollLeft;
+      const deltaMax = Math.max(
+        Math.abs(currentTop - lastKnownScrollTop),
+        Math.abs(currentLeft - lastKnownScrollLeft),
+      );
+      lastKnownScrollTop = currentTop;
+      lastKnownScrollLeft = currentLeft;
+
+      if (performance.now() < ignoreScrollUntilRef.current) return;
+      if (deltaMax > 12 && chromeVisibleRef.current) {
+        clearSingleTapTimer();
+        callbacksRef.current.onHideChrome();
+      }
+    };
+
     const handleContainerTouchEnd = (e: TouchEvent) => {
+      lastTouchTimeRef.current = Date.now();
       if (pinchRef.current.active || singleTouchRef.current.wasMultiTouch || e.touches.length > 0) {
         return;
       }
@@ -636,13 +686,20 @@ function PdfContinuousViewer({
           t.clientY - lastTapRef.current.y,
         );
 
-        if (dt < 300 && tapDist < 36) {
+        if (dt < 260 && tapDist < 36) {
+          clearSingleTapTimer();
           lastTapRef.current.time = 0;
           const nextZoom = zoomRef.current > 1.25 ? 1.0 : 2.2;
           commitZoom(nextZoom, t.clientX, t.clientY);
           return;
         }
+
         lastTapRef.current = { time: now, x: t.clientX, y: t.clientY };
+        clearSingleTapTimer();
+        singleTapTimerRef.current = window.setTimeout(() => {
+          singleTapTimerRef.current = null;
+          callbacksRef.current.onToggleChrome();
+        }, 250);
       } else {
         lastTapRef.current.time = 0;
       }
@@ -657,20 +714,27 @@ function PdfContinuousViewer({
       }
     };
 
-    // Desktop mouse click-and-drag panning when zoomed in
+    // Desktop mouse click-to-toggle + drag-to-pan + double-click zoom
+    let mouseDownActive = false;
     let dragging = false;
     let dragStartX = 0;
     let dragStartY = 0;
+    let dragStartTime = 0;
     let dragScrollLeft = 0;
     let dragScrollTop = 0;
+    let lastMouseClickTime = 0;
+    let lastMouseClickX = 0;
+    let lastMouseClickY = 0;
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0 || zoomRef.current <= 1.02) return;
-      dragging = true;
+      if (e.button !== 0 || Date.now() - lastTouchTimeRef.current < 700) return;
+      mouseDownActive = true;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
+      dragStartTime = Date.now();
       dragScrollLeft = container.scrollLeft;
       dragScrollTop = container.scrollTop;
+      dragging = zoomRef.current > 1.02;
     };
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -679,20 +743,49 @@ function PdfContinuousViewer({
       container.scrollTop = dragScrollTop - (e.clientY - dragStartY);
     };
 
-    const handleMouseUp = () => {
+    const handleMouseUp = (e: MouseEvent) => {
+      const wasDown = mouseDownActive;
+      mouseDownActive = false;
       dragging = false;
+      if (!wasDown || e.button !== 0 || Date.now() - lastTouchTimeRef.current < 700) return;
+
+      const moveDist = Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY);
+      const duration = Date.now() - dragStartTime;
+      if (moveDist < 6 && duration < 300) {
+        const now = Date.now();
+        const dt = now - lastMouseClickTime;
+        const dist = Math.hypot(e.clientX - lastMouseClickX, e.clientY - lastMouseClickY);
+        if (dt < 260 && dist < 16) {
+          clearSingleTapTimer();
+          lastMouseClickTime = 0;
+          const nextZoom = zoomRef.current > 1.25 ? 1.0 : 2.2;
+          commitZoom(nextZoom, e.clientX, e.clientY);
+          return;
+        }
+        lastMouseClickTime = now;
+        lastMouseClickX = e.clientX;
+        lastMouseClickY = e.clientY;
+        clearSingleTapTimer();
+        singleTapTimerRef.current = window.setTimeout(() => {
+          singleTapTimerRef.current = null;
+          callbacksRef.current.onToggleChrome();
+        }, 230);
+      }
     };
 
     container.addEventListener('touchstart', handleTouchStart, { passive: false });
     container.addEventListener('touchend', handleContainerTouchEnd, { passive: true });
+    container.addEventListener('scroll', handleScroll, { passive: true });
     container.addEventListener('wheel', handleWheel, { passive: false });
     container.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
 
     return () => {
+      clearSingleTapTimer();
       container.removeEventListener('touchstart', handleTouchStart);
       container.removeEventListener('touchend', handleContainerTouchEnd);
+      container.removeEventListener('scroll', handleScroll);
       container.removeEventListener('wheel', handleWheel);
       container.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('mousemove', handleMouseMove);
@@ -702,6 +795,7 @@ function PdfContinuousViewer({
   }, [pdfDoc, commitZoom, handleWindowTouchMove, detachWindowPinchListeners]);
 
   const handleZoomIn = () => {
+    onControlsInteract();
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -709,6 +803,7 @@ function PdfContinuousViewer({
   };
 
   const handleZoomOut = () => {
+    onControlsInteract();
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -716,6 +811,7 @@ function PdfContinuousViewer({
   };
 
   const handleResetZoom = () => {
+    onControlsInteract();
     const container = containerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -761,8 +857,15 @@ function PdfContinuousViewer({
         </div>
       </div>
 
-      {/* Floating Bottom Zoom Pill */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-white/20 bg-black/85 px-3 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20">
+      {/* Floating Bottom Zoom Pill — auto-hides & toggles cleanly with header */}
+      <div
+        onPointerDown={onControlsInteract}
+        className={`absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-white/20 bg-black/85 px-3 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20 transition-all duration-300 ease-out ${
+          chromeVisible
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : 'translate-y-6 opacity-0 pointer-events-none'
+        }`}
+      >
         <button
           type="button"
           onClick={handleZoomOut}
@@ -797,15 +900,23 @@ function PdfContinuousViewer({
 function ImagePinchViewer({
   src,
   alt,
+  chromeVisible,
+  onToggleChrome,
+  onControlsInteract,
 }: {
   src: string;
   alt: string;
+  chromeVisible: boolean;
+  onToggleChrome: () => void;
+  onControlsInteract: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const zoomPillRef = useRef<HTMLSpanElement>(null);
 
   const transformRef = useRef({ x: 0, y: 0, scale: 1.0 });
+  const chromeCallbacksRef = useRef({ onToggleChrome, onControlsInteract });
+  chromeCallbacksRef.current = { onToggleChrome, onControlsInteract };
 
   const applyTransform = (smooth = false) => {
     if (!imgRef.current) return;
@@ -824,6 +935,7 @@ function ImagePinchViewer({
     if (!container) return;
 
     let isPinching = false;
+    let wasMultiTouch = false;
     let startDist = 0;
     let startScale = 1;
     let startX = 0;
@@ -832,9 +944,21 @@ function ImagePinchViewer({
     let startFocalY = 0;
     let lastTouchX = 0;
     let lastTouchY = 0;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchStartTime = 0;
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
+    let lastTouchEndAt = 0;
+    let singleTapTimer: number | null = null;
+
+    const clearTapTimer = () => {
+      if (singleTapTimer !== null) {
+        window.clearTimeout(singleTapTimer);
+        singleTapTimer = null;
+      }
+    };
 
     const clamp = (val: number, min: number, max: number) => Math.min(max, Math.max(min, val));
 
@@ -851,14 +975,35 @@ function ImagePinchViewer({
       };
     };
 
+    const triggerDoubleTapZoom = (clientX: number, clientY: number) => {
+      const rect = container.getBoundingClientRect();
+      if (transformRef.current.scale > 1.2) {
+        transformRef.current = { scale: 1.0, x: 0, y: 0 };
+        applyTransform(true);
+      } else {
+        const tapX = clientX - rect.left - rect.width / 2;
+        const tapY = clientY - rect.top - rect.height / 2;
+        const newScale = 2.5;
+        const bounds = getBounds(newScale);
+        transformRef.current = {
+          scale: newScale,
+          x: clamp(-tapX * (newScale - 1), bounds.minX, bounds.maxX),
+          y: clamp(-tapY * (newScale - 1), bounds.minY, bounds.maxY),
+        };
+        applyTransform(true);
+      }
+    };
+
     const handleTouchStart = (e: TouchEvent) => {
       const rect = container.getBoundingClientRect();
 
-      if (e.touches.length === 2) {
+      if (e.touches.length >= 2) {
+        clearTapTimer();
         isPinching = true;
+        wasMultiTouch = true;
         const t1 = e.touches[0];
         const t2 = e.touches[1];
-        startDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        startDist = Math.max(12, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY));
         startScale = transformRef.current.scale;
         startX = transformRef.current.x;
         startY = transformRef.current.y;
@@ -866,35 +1011,13 @@ function ImagePinchViewer({
         startFocalY = (t1.clientY + t2.clientY) / 2 - rect.top - rect.height / 2;
       } else if (e.touches.length === 1) {
         isPinching = false;
+        wasMultiTouch = false;
         const t = e.touches[0];
         lastTouchX = t.clientX;
         lastTouchY = t.clientY;
-
-        const now = Date.now();
-        const tapDist = Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY);
-        if (now - lastTapTime < 300 && tapDist < 35) {
-          if (e.cancelable) e.preventDefault();
-          if (transformRef.current.scale > 1.2) {
-            transformRef.current = { scale: 1.0, x: 0, y: 0 };
-            applyTransform(true);
-          } else {
-            const tapX = t.clientX - rect.left - rect.width / 2;
-            const tapY = t.clientY - rect.top - rect.height / 2;
-            const newScale = 2.5;
-            const bounds = getBounds(newScale);
-            transformRef.current = {
-              scale: newScale,
-              x: clamp(-tapX * (newScale - 1), bounds.minX, bounds.maxX),
-              y: clamp(-tapY * (newScale - 1), bounds.minY, bounds.maxY),
-            };
-            applyTransform(true);
-          }
-          lastTapTime = 0;
-          return;
-        }
-        lastTapTime = now;
-        lastTapX = t.clientX;
-        lastTapY = t.clientY;
+        touchStartX = t.clientX;
+        touchStartY = t.clientY;
+        touchStartTime = Date.now();
       }
     };
 
@@ -934,6 +1057,8 @@ function ImagePinchViewer({
     };
 
     const handleTouchEnd = (e: TouchEvent) => {
+      lastTouchEndAt = Date.now();
+
       if (e.touches.length < 2 && isPinching) {
         isPinching = false;
         startDist = 0;
@@ -952,6 +1077,73 @@ function ImagePinchViewer({
         }
         transformRef.current = { scale, x, y };
         applyTransform(true);
+
+        if (!wasMultiTouch) {
+          const t = e.changedTouches[0];
+          if (t) {
+            const now = Date.now();
+            const duration = now - touchStartTime;
+            const moveDist = Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY);
+            if (duration < 240 && moveDist < 14) {
+              const dt = now - lastTapTime;
+              const tapDist = Math.hypot(t.clientX - lastTapX, t.clientY - lastTapY);
+              if (dt < 260 && tapDist < 36) {
+                clearTapTimer();
+                lastTapTime = 0;
+                triggerDoubleTapZoom(t.clientX, t.clientY);
+                return;
+              }
+              lastTapTime = now;
+              lastTapX = t.clientX;
+              lastTapY = t.clientY;
+              clearTapTimer();
+              singleTapTimer = window.setTimeout(() => {
+                singleTapTimer = null;
+                chromeCallbacksRef.current.onToggleChrome();
+              }, 250);
+            } else {
+              lastTapTime = 0;
+            }
+          }
+        }
+      }
+    };
+
+    let mouseDownAt = 0;
+    let mouseStartX = 0;
+    let mouseStartY = 0;
+    let lastMouseClickAt = 0;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || Date.now() - lastTouchEndAt < 700) return;
+      mouseDownAt = Date.now();
+      mouseStartX = e.clientX;
+      mouseStartY = e.clientY;
+    };
+
+    const handleMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0 || mouseDownAt === 0 || Date.now() - lastTouchEndAt < 700) return;
+      const moveDist = Math.hypot(e.clientX - mouseStartX, e.clientY - mouseStartY);
+      const duration = Date.now() - mouseDownAt;
+      mouseDownAt = 0;
+      if (moveDist < 6 && duration < 300) {
+        const now = Date.now();
+        if (now - lastMouseClickAt < 260 && Math.hypot(e.clientX - lastMouseX, e.clientY - lastMouseY) < 16) {
+          clearTapTimer();
+          lastMouseClickAt = 0;
+          triggerDoubleTapZoom(e.clientX, e.clientY);
+          return;
+        }
+        lastMouseClickAt = now;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        clearTapTimer();
+        singleTapTimer = window.setTimeout(() => {
+          singleTapTimer = null;
+          chromeCallbacksRef.current.onToggleChrome();
+        }, 230);
       }
     };
 
@@ -959,22 +1151,29 @@ function ImagePinchViewer({
     container.addEventListener('touchmove', handleTouchMove, { passive: false });
     container.addEventListener('touchend', handleTouchEnd);
     container.addEventListener('touchcancel', handleTouchEnd);
+    container.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('mouseup', handleMouseUp);
 
     return () => {
+      clearTapTimer();
       container.removeEventListener('touchstart', handleTouchStart);
       container.removeEventListener('touchmove', handleTouchMove);
       container.removeEventListener('touchend', handleTouchEnd);
       container.removeEventListener('touchcancel', handleTouchEnd);
+      container.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('mouseup', handleMouseUp);
     };
   }, []);
 
   const handleZoomIn = () => {
+    onControlsInteract();
     const nextScale = Math.min(4.0, Number((transformRef.current.scale + 0.4).toFixed(2)));
     transformRef.current.scale = nextScale;
     applyTransform(true);
   };
 
   const handleZoomOut = () => {
+    onControlsInteract();
     const nextScale = Math.max(1.0, Number((transformRef.current.scale - 0.4).toFixed(2)));
     transformRef.current.scale = nextScale;
     if (nextScale === 1.0) {
@@ -985,6 +1184,7 @@ function ImagePinchViewer({
   };
 
   const handleResetZoom = () => {
+    onControlsInteract();
     transformRef.current = { scale: 1.0, x: 0, y: 0 };
     applyTransform(true);
   };
@@ -1008,8 +1208,15 @@ function ImagePinchViewer({
         />
       </div>
 
-      {/* Floating Bottom Pill */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/20 bg-black/80 px-3.5 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20">
+      {/* Floating Bottom Pill — auto-hides & toggles cleanly with header */}
+      <div
+        onPointerDown={onControlsInteract}
+        className={`absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/20 bg-black/80 px-3.5 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20 transition-all duration-300 ease-out ${
+          chromeVisible
+            ? 'translate-y-0 opacity-100 pointer-events-auto'
+            : 'translate-y-6 opacity-0 pointer-events-none'
+        }`}
+      >
         <button
           type="button"
           onClick={handleZoomOut}
@@ -1063,6 +1270,12 @@ export function ResourceViewerModal({
   const [noteDraft, setNoteDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  // Immersive auto-hide state for top header & bottom zoom bar (PDF / Image viewer)
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const modalChromeVisibleRef = useRef(true);
+  modalChromeVisibleRef.current = chromeVisible;
+  const chromeHideTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1089,9 +1302,74 @@ export function ResourceViewerModal({
     if (!liveResource) return;
     setNoteDraft(liveResource.noteContent ?? '');
     setConfirmDelete(false);
+    setChromeVisible(true);
     void markResourceViewed(liveResource.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveResource?.id]);
+
+  const isImmersiveMedia = Boolean(
+    liveResource &&
+      !loadingBlob &&
+      !blobError &&
+      ((liveResource.resourceType === 'pdf' && pdfDoc) ||
+        (liveResource.resourceType === 'image' && blobUrl)),
+  );
+
+  const clearChromeTimer = useCallback(() => {
+    if (chromeHideTimerRef.current !== null) {
+      window.clearTimeout(chromeHideTimerRef.current);
+      chromeHideTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHideChrome = useCallback(
+    (delayMs: number) => {
+      clearChromeTimer();
+      chromeHideTimerRef.current = window.setTimeout(() => {
+        chromeHideTimerRef.current = null;
+        setChromeVisible(false);
+      }, delayMs);
+    },
+    [clearChromeTimer],
+  );
+
+  // Auto-hide header & zoom bar shortly after opening file (paused during delete confirmation)
+  useEffect(() => {
+    clearChromeTimer();
+    if (!isImmersiveMedia) {
+      setChromeVisible(true);
+      return;
+    }
+    if (confirmDelete) {
+      setChromeVisible(true);
+      return;
+    }
+    scheduleHideChrome(1400);
+    return clearChromeTimer;
+  }, [isImmersiveMedia, confirmDelete, liveResource?.id, scheduleHideChrome, clearChromeTimer]);
+
+  const handleToggleChrome = useCallback(() => {
+    const next = !modalChromeVisibleRef.current;
+    setChromeVisible(next);
+    if (next && !confirmDelete) {
+      scheduleHideChrome(3000);
+    } else {
+      clearChromeTimer();
+    }
+  }, [confirmDelete, scheduleHideChrome, clearChromeTimer]);
+
+  const handleHideChrome = useCallback(() => {
+    if (confirmDelete) return;
+    clearChromeTimer();
+    setChromeVisible(false);
+  }, [confirmDelete, clearChromeTimer]);
+
+  const handleControlsInteract = useCallback(() => {
+    if (isImmersiveMedia && !confirmDelete) {
+      setChromeVisible(true);
+      scheduleHideChrome(3000);
+    }
+  }, [isImmersiveMedia, confirmDelete, scheduleHideChrome]);
 
   // Load binary blob when viewing files
   useEffect(() => {
@@ -1233,9 +1511,20 @@ export function ResourceViewerModal({
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#070b16] sm:bg-black/80 sm:backdrop-blur-md sm:items-center sm:justify-center sm:p-4">
-      <div className="sv-modal-panel sv-backdrop flex flex-col h-full w-full sm:max-h-[94vh] sm:max-w-4xl sm:rounded-3xl overflow-hidden shadow-2xl">
-        {/* Clean, Non-wrapping Top Bar */}
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--sv-border-glass)] bg-black/40 px-3 py-2.5 sm:px-5 sm:py-3 text-xs shrink-0">
+      <div className="sv-modal-panel sv-backdrop relative flex flex-col h-full w-full sm:max-h-[94vh] sm:max-w-4xl sm:rounded-3xl overflow-hidden shadow-2xl">
+        {/* Clean, Non-wrapping Top Bar — auto-hides over PDF/Image viewer for edge-to-edge reading */}
+        <div
+          onPointerDown={handleControlsInteract}
+          className={`flex items-center justify-between gap-2 border-b border-[var(--sv-border-glass)] bg-[#070b16]/85 px-3 py-2.5 sm:px-5 sm:py-3 text-xs shrink-0 backdrop-blur-md transition-all duration-300 ease-out ${
+            isImmersiveMedia
+              ? `absolute top-0 left-0 right-0 z-30 ${
+                  chromeVisible
+                    ? 'translate-y-0 opacity-100 pointer-events-auto'
+                    : '-translate-y-full opacity-0 pointer-events-none'
+                }`
+              : ''
+          }`}
+        >
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
@@ -1341,41 +1630,64 @@ export function ResourceViewerModal({
             </div>
           )}
 
-          {/* Continuous Multi-Page PDF Viewer (60fps GPU-Accelerated) */}
+          {/* Continuous Multi-Page PDF Viewer */}
           {liveResource.resourceType === 'pdf' && pdfDoc && (
-            <PdfContinuousViewer pdfDoc={pdfDoc} />
+            <PdfContinuousViewer
+              pdfDoc={pdfDoc}
+              chromeVisible={chromeVisible}
+              onToggleChrome={handleToggleChrome}
+              onHideChrome={handleHideChrome}
+              onControlsInteract={handleControlsInteract}
+            />
           )}
 
-          {/* Full Photo / Image Viewer (60fps GPU-Accelerated) */}
+          {/* Full Photo / Image Viewer */}
           {liveResource.resourceType === 'image' && blobUrl && (
-            <div className="flex flex-col flex-1 h-full w-full overflow-hidden bg-black/40 p-2 sm:p-4">
+            <div className="relative flex flex-col flex-1 h-full w-full overflow-hidden bg-black/40 p-2 sm:p-4">
               {siblingImages.length > 1 && (
-                <div className="flex items-center justify-end pb-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentImgIdx <= 0}
-                      onClick={() => onSelectResource(siblingImages[currentImgIdx - 1])}
-                      className="rounded-xl bg-white/10 p-1.5 disabled:opacity-30"
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <span className="text-[11px] text-gray-300">
-                      {currentImgIdx + 1} / {siblingImages.length}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={currentImgIdx >= siblingImages.length - 1}
-                      onClick={() => onSelectResource(siblingImages[currentImgIdx + 1])}
-                      className="rounded-xl bg-white/10 p-1.5 disabled:opacity-30"
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </button>
-                  </div>
+                <div
+                  onPointerDown={handleControlsInteract}
+                  className={`absolute top-14 sm:top-16 right-3 z-20 flex items-center gap-2 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-xs backdrop-blur-md transition-all duration-300 ease-out ${
+                    chromeVisible
+                      ? 'translate-y-0 opacity-100 pointer-events-auto'
+                      : '-translate-y-3 opacity-0 pointer-events-none'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    disabled={currentImgIdx <= 0}
+                    onClick={() => {
+                      handleControlsInteract();
+                      onSelectResource(siblingImages[currentImgIdx - 1]);
+                    }}
+                    className="rounded-full bg-white/10 p-1 disabled:opacity-30"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="text-[11px] text-gray-300">
+                    {currentImgIdx + 1} / {siblingImages.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentImgIdx >= siblingImages.length - 1}
+                    onClick={() => {
+                      handleControlsInteract();
+                      onSelectResource(siblingImages[currentImgIdx + 1]);
+                    }}
+                    className="rounded-full bg-white/10 p-1 disabled:opacity-30"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
                 </div>
               )}
 
-              <ImagePinchViewer src={blobUrl} alt={liveResource.title} />
+              <ImagePinchViewer
+                src={blobUrl}
+                alt={liveResource.title}
+                chromeVisible={chromeVisible}
+                onToggleChrome={handleToggleChrome}
+                onControlsInteract={handleControlsInteract}
+              />
             </div>
           )}
 
