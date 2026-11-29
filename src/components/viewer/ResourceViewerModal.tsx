@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Smartphone,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -39,6 +40,9 @@ interface ResourceViewerModalProps {
 /**
  * Individual PDF Page Canvas rendered with retina sharpness & offscreen double-buffering
  */
+/**
+ * Individual PDF Page Canvas rendered with lazy-loading & retina sharpness
+ */
 const PdfPageItem = function PdfPageItem({
   pdfDoc,
   pageNum,
@@ -50,13 +54,45 @@ const PdfPageItem = function PdfPageItem({
   zoom: number;
   containerWidth: number;
 }) {
+  const itemRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [baseDimensions, setBaseDimensions] = useState<{ width: number; height: number } | null>(
-    null,
-  );
-  const [rendering, setRendering] = useState(true);
+  const [isVisible, setIsVisible] = useState(pageNum === 1);
+  const [rendered, setRendered] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState(1.414);
 
+  const padding = containerWidth < 640 ? 16 : 48;
+  const baseWidth = Math.max(280, containerWidth - padding);
+
+  // Lazy loading: Only render canvas when page is near viewport (within 600px)
   useEffect(() => {
+    if (pageNum === 1) {
+      setIsVisible(true);
+      return;
+    }
+    const el = itemRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [pageNum]);
+
+  // Render canvas once when visible
+  useEffect(() => {
+    if (!isVisible || rendered) return;
+
     let active = true;
     let renderTask: { cancel: () => void; promise: Promise<void> } | null = null;
 
@@ -66,37 +102,26 @@ const PdfPageItem = function PdfPageItem({
         if (!active) return;
 
         const baseViewport = page.getViewport({ scale: 1 });
-        const padding = containerWidth < 640 ? 16 : 48;
-        const targetWidth = Math.max(280, containerWidth - padding);
-        const fitScale = targetWidth / baseViewport.width;
+        const ratio = baseViewport.height / baseViewport.width;
+        setAspectRatio(ratio);
 
-        // High retina resolution (2.5x) so text is crystal clear even when zoomed up to 3.5x
-        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2.5);
+        const fitScale = baseWidth / baseViewport.width;
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2.0);
         const renderViewport = page.getViewport({ scale: fitScale * pixelRatio });
-
-        const displayWidth = Math.round(baseViewport.width * fitScale);
-        const displayHeight = Math.round(baseViewport.height * fitScale);
-
-        // Offscreen double-buffering prevents any canvas flicker/blanking
-        const tempCanvas = document.createElement('canvas');
-        tempCanvas.width = renderViewport.width;
-        tempCanvas.height = renderViewport.height;
-        const tempCtx = tempCanvas.getContext('2d');
-        if (!tempCtx) return;
-
-        renderTask = page.render({ canvasContext: tempCtx, viewport: renderViewport });
-        await renderTask.promise;
-        if (!active) return;
 
         const canvas = canvasRef.current;
         if (!canvas) return;
         canvas.width = renderViewport.width;
         canvas.height = renderViewport.height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(tempCanvas, 0, 0);
 
-        setBaseDimensions({ width: displayWidth, height: displayHeight });
-        setRendering(false);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        renderTask = page.render({ canvasContext: ctx, viewport: renderViewport });
+        await renderTask.promise;
+        if (!active) return;
+
+        setRendered(true);
       } catch (err: unknown) {
         if (
           err &&
@@ -119,27 +144,29 @@ const PdfPageItem = function PdfPageItem({
         }
       }
     };
-  }, [pdfDoc, pageNum, containerWidth]);
+  }, [isVisible, rendered, pdfDoc, pageNum, baseWidth]);
 
-  const currentWidth = baseDimensions ? Math.round(baseDimensions.width * zoom) : undefined;
-  const currentHeight = baseDimensions ? Math.round(baseDimensions.height * zoom) : undefined;
+  const displayWidth = Math.round(baseWidth * zoom);
+  const displayHeight = Math.round(baseWidth * aspectRatio * zoom);
 
   return (
-    <div className="my-2.5 flex flex-col items-center w-full">
+    <div ref={itemRef} className="my-2.5 flex flex-col items-center w-full">
       <div
-        className="relative overflow-hidden rounded-lg bg-white shadow-2xl transition-[width,height] duration-150 ease-out"
+        className="relative overflow-hidden rounded-lg bg-white shadow-2xl transition-[width,height] duration-75"
         style={{
-          width: currentWidth ? `${currentWidth}px` : '100%',
-          height: currentHeight ? `${currentHeight}px` : 'auto',
-          minHeight: !baseDimensions ? '360px' : undefined,
+          width: `${displayWidth}px`,
+          height: `${displayHeight}px`,
         }}
       >
-        {rendering && !baseDimensions && (
-          <div className="flex h-72 w-full items-center justify-center bg-gray-100 text-xs text-gray-500 animate-pulse">
-            Loading page {pageNum}...
+        {!rendered && (
+          <div className="flex h-full w-full items-center justify-center bg-gray-100 text-xs text-gray-400 animate-pulse">
+            Page {pageNum}
           </div>
         )}
-        <canvas ref={canvasRef} className="block w-full h-full object-contain" />
+        <canvas
+          ref={canvasRef}
+          className={`block w-full h-full object-contain ${rendered ? 'opacity-100' : 'opacity-0'}`}
+        />
       </div>
       <span className="mt-1.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-gray-300 backdrop-blur-sm">
         Page {pageNum} of {pdfDoc.numPages}
@@ -157,7 +184,6 @@ function PdfContinuousViewer({
   pdfDoc: PdfDocWrapper;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
@@ -170,8 +196,6 @@ function PdfContinuousViewer({
     const updateWidth = () => {
       if (containerRef.current) {
         setContainerWidth(containerRef.current.clientWidth);
-      } else {
-        setContainerWidth(window.innerWidth);
       }
     };
     updateWidth();
@@ -179,36 +203,56 @@ function PdfContinuousViewer({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  // Pinch-to-zoom & Double-tap ONLY: Never intercepts 1-finger touches, preserving 100% native momentum!
+  // Multi-touch gestures & Double-tap:
+  // ZERO scroll-blocking listeners during 1-finger scrolls!
+  // Preserves 100% native 120Hz GPU momentum!
   useEffect(() => {
     const container = containerRef.current;
-    const content = contentRef.current;
-    if (!container || !content) return;
+    if (!container) return;
 
     let initialDist = 0;
-    let baseZoom = 1;
-    let lastTapTime = 0;
+    let startZoom = 1;
     let isPinching = false;
-    let lastFactor = 1;
+    let lastTapTime = 0;
+
+    const onPinchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && initialDist > 0) {
+        if (e.cancelable) e.preventDefault();
+        const t1 = e.touches[0];
+        const t2 = e.touches[1];
+        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        const factor = currentDist / initialDist;
+        const targetZoom = Math.min(3.5, Math.max(1.0, Number((startZoom * factor).toFixed(2))));
+        setZoom(targetZoom);
+      }
+    };
+
+    const onPinchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        isPinching = false;
+        initialDist = 0;
+        window.removeEventListener('touchmove', onPinchMove);
+        window.removeEventListener('touchend', onPinchEnd);
+        window.removeEventListener('touchcancel', onPinchEnd);
+      }
+    };
 
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
+        // Pinch gesture detected: attach non-passive move listener ONLY now
         isPinching = true;
         const t1 = e.touches[0];
         const t2 = e.touches[1];
         initialDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-        baseZoom = zoomRef.current;
-        lastFactor = 1;
-      } else if (e.touches.length === 1) {
-        isPinching = false;
+        startZoom = zoomRef.current;
+        window.addEventListener('touchmove', onPinchMove, { passive: false });
+        window.addEventListener('touchend', onPinchEnd, { passive: true });
+        window.addEventListener('touchcancel', onPinchEnd, { passive: true });
+      } else if (e.touches.length === 1 && !isPinching) {
+        // Double-tap zoom toggle
         const now = Date.now();
         if (now - lastTapTime < 280) {
-          if (e.cancelable) e.preventDefault();
-          if (zoomRef.current > 1.2) {
-            setZoom(1);
-          } else {
-            setZoom(2.0);
-          }
+          setZoom((z) => (z > 1.2 ? 1.0 : 2.0));
           lastTapTime = 0;
           return;
         }
@@ -216,51 +260,29 @@ function PdfContinuousViewer({
       }
     };
 
-    const handleTouchMove = (e: TouchEvent) => {
-      // ONLY intercept 2-finger pinches! Never touch 1-finger scrolling so native momentum is 100% active!
-      if (e.touches.length === 2 && initialDist > 0) {
-        if (e.cancelable) e.preventDefault();
-        const t1 = e.touches[0];
-        const t2 = e.touches[1];
-        const currentDist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
-        const factor = currentDist / initialDist;
-        lastFactor = factor;
-
-        content.style.transition = 'none';
-        content.style.transformOrigin = 'center top';
-        content.style.transform = `scale(${factor})`;
+    // Trackpad / mouse wheel zoom
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? -0.15 : 0.15;
+        setZoom((z) => Math.min(3.5, Math.max(1.0, Number((z + delta).toFixed(2)))));
       }
     };
 
-    const handleTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2 && isPinching) {
-        isPinching = false;
-        initialDist = 0;
-        content.style.transition = 'none';
-        content.style.transform = 'none';
-
-        const finalZoom = Math.min(3.5, Math.max(1.0, Number((baseZoom * lastFactor).toFixed(2))));
-        if (Math.abs(finalZoom - baseZoom) > 0.05) {
-          setZoom(finalZoom);
-        }
-      }
-    };
-
-    container.addEventListener('touchstart', handleTouchStart, { passive: false });
-    container.addEventListener('touchmove', handleTouchMove, { passive: false });
-    container.addEventListener('touchend', handleTouchEnd);
-    container.addEventListener('touchcancel', handleTouchEnd);
+    container.addEventListener('touchstart', handleTouchStart, { passive: true });
+    container.addEventListener('wheel', handleWheel, { passive: false });
 
     return () => {
       container.removeEventListener('touchstart', handleTouchStart);
-      container.removeEventListener('touchmove', handleTouchMove);
-      container.removeEventListener('touchend', handleTouchEnd);
-      container.removeEventListener('touchcancel', handleTouchEnd);
+      container.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('touchmove', onPinchMove);
+      window.removeEventListener('touchend', onPinchEnd);
+      window.removeEventListener('touchcancel', onPinchEnd);
     };
   }, []);
 
-  const handleZoomIn = () => setZoom((z) => Math.min(3.5, Number((z + 0.3).toFixed(2))));
-  const handleZoomOut = () => setZoom((z) => Math.max(1.0, Number((z - 0.3).toFixed(2))));
+  const handleZoomIn = () => setZoom((z) => Math.min(3.5, Number((z + 0.25).toFixed(2))));
+  const handleZoomOut = () => setZoom((z) => Math.max(1.0, Number((z - 0.25).toFixed(2))));
   const handleResetZoom = () => setZoom(1);
 
   const pageNumbers = useMemo(
@@ -280,10 +302,7 @@ function PdfContinuousViewer({
           overscrollBehavior: 'contain',
         }}
       >
-        <div
-          ref={contentRef}
-          className="mx-auto flex flex-col items-center py-4 px-2 min-w-full w-max"
-        >
+        <div className="mx-auto flex flex-col items-center py-4 px-2 min-w-full w-max">
           {pageNumbers.map((pageNum) => (
             <PdfPageItem
               key={pageNum}
@@ -297,7 +316,7 @@ function PdfContinuousViewer({
       </div>
 
       {/* Floating Bottom Zoom Pill */}
-      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-full border border-white/20 bg-black/80 px-3.5 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20">
+      <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-white/20 bg-black/85 px-3 py-1.5 shadow-2xl backdrop-blur-md text-xs text-white z-20">
         <button
           type="button"
           onClick={handleZoomOut}
@@ -309,7 +328,7 @@ function PdfContinuousViewer({
         <button
           type="button"
           onClick={handleResetZoom}
-          className="px-1.5 font-mono text-[11px] font-semibold text-sky-300 hover:text-white"
+          className="px-2 font-mono text-[11px] font-semibold text-sky-300 hover:text-white"
         >
           {Math.round(zoom * 100)}%
         </button>
@@ -321,15 +340,14 @@ function PdfContinuousViewer({
         >
           <ZoomIn className="h-4 w-4" />
         </button>
-        <div className="h-3 w-[1px] bg-white/20 mx-1" />
-        <span className="text-[11px] text-gray-300 font-medium whitespace-nowrap">
+        <div className="h-3.5 w-[1px] bg-white/20 mx-0.5" />
+        <span className="text-[11px] text-gray-300 font-medium whitespace-nowrap pr-1">
           {pdfDoc.numPages} {pdfDoc.numPages === 1 ? 'page' : 'pages'}
         </span>
       </div>
     </div>
   );
 }
-
 /**
  * 60fps GPU-accelerated Image Viewer with native pinch-to-zoom and pan
  */
@@ -719,6 +737,28 @@ export function ResourceViewerModal({
     showToast({ kind: 'success', title: 'Download started' });
   };
 
+  const handleOpenInPhoneApps = async () => {
+    if (!liveResource) return;
+    const blob = await getResourceBlob(liveResource);
+    if (!blob) {
+      showToast({ kind: 'error', title: 'File not available' });
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = liveResource.originalFilename || `${liveResource.title}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+    showToast({
+      kind: 'info',
+      title: 'Opening in Phone Apps',
+      description: 'Tap "Open" on the download notification to view in Drive PDF Viewer or Files',
+    });
+  };
+
   const handleOpenExternal = () => {
     if (blobUrl) {
       window.open(blobUrl, '_blank');
@@ -766,6 +806,19 @@ export function ResourceViewerModal({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+                        {/* Open with Phone Apps (Drive / Files) */}
+            {blobUrl && (
+              <button
+                type="button"
+                onClick={() => void handleOpenInPhoneApps()}
+                title="Open in Google Drive / Phone Apps"
+                className="flex items-center gap-1 rounded-xl bg-purple-500/20 px-2.5 py-1.5 font-medium text-purple-200 hover:bg-purple-500/30"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Drive / App</span>
+              </button>
+            )}
+
             {/* Open in Browser / Drive PDF Viewer */}
             {blobUrl && (
               <button
