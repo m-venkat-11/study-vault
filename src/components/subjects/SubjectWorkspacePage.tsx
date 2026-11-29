@@ -7,6 +7,7 @@ import {
   Eye,
   Plus,
   Share2,
+  Smartphone,
   Star,
   Trash2,
   X,
@@ -148,6 +149,38 @@ export function SubjectWorkspacePage({
       showToast({ kind: 'error', title: 'Could not open file in apps' });
     } finally {
       setOpeningApp(false);
+    }
+  };
+
+  /**
+   * Option 1: Open with Phone Apps (Drive, Files, Adobe Acrobat)
+   * Triggers the file download onto your device. Android Chrome immediately displays
+   * the "File downloaded. [Open]" popup. Tapping [Open] executes Android's native
+   * ACTION_VIEW chooser (Drive PDF Viewer, Files, Adobe Acrobat) to view without uploading!
+   */
+  const handleOpenWithPhoneApps = async (res: Resource) => {
+    try {
+      const blob = await getResourceBlob(res);
+      if (!blob) {
+        showToast({ kind: 'error', title: 'File not available' });
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.originalFilename || `${res.title}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 15000);
+      setDocActionResource(null);
+      showToast({
+        kind: 'info',
+        title: 'File ready!',
+        description: 'Tap "Open" on the download banner below to view in Drive PDF Viewer or Files',
+      });
+    } catch {
+      showToast({ kind: 'error', title: 'Could not open file in phone apps' });
     }
   };
 
@@ -429,21 +462,21 @@ export function SubjectWorkspacePage({
 
             {/* The Options */}
             <div className="mt-4 space-y-2.5 text-xs">
-              {/* Option 1: Open in Browser Tab / Native Viewer */}
+              {/* Option 1: Open with Phone Apps (Drive, Files, Acrobat) */}
               <button
                 type="button"
-                onClick={() => void handleOpenInTab(docActionResource)}
+                onClick={() => void handleOpenWithPhoneApps(docActionResource)}
                 className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-indigo-400/30 bg-indigo-500/15 p-3.5 text-left font-medium text-white hover:bg-indigo-500/25 active:scale-[0.99]"
               >
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/30 text-indigo-200">
-                  <ExternalLink className="h-5 w-5" />
+                  <Smartphone className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-indigo-100">
-                    1. Open in Browser / Native Viewer
+                    1. Open with Phone Apps
                   </p>
                   <p className="mt-0.5 text-[11px] text-indigo-200/80">
-                    Direct view in Chrome&apos;s full-screen PDF reader (no upload needed)
+                    Opens native viewer: Google Drive, Files, Adobe Acrobat (to view, not upload)
                   </p>
                 </div>
               </button>
@@ -470,24 +503,21 @@ export function SubjectWorkspacePage({
                 </div>
               </button>
 
-              {/* Option 3: Download to Device */}
+              {/* Option 3: Open in Browser Tab */}
               <button
                 type="button"
-                onClick={() => {
-                  void handleDownload(docActionResource);
-                  setDocActionResource(null);
-                }}
+                onClick={() => void handleOpenInTab(docActionResource)}
                 className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-[var(--sv-border-glass)] bg-white/5 p-3.5 text-left font-medium text-white hover:bg-white/10 active:scale-[0.99]"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300">
-                  <Download className="h-5 w-5" />
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-200">
+                  <ExternalLink className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-white">
-                    3. Download File
+                    3. Open in Browser Tab
                   </p>
                   <p className="mt-0.5 text-[11px] text-[var(--sv-text-muted)]">
-                    Save to phone storage (tap &ldquo;Open&rdquo; in Chrome to launch Drive PDF Viewer)
+                    Direct full-screen view in Chrome&apos;s built-in PDF viewer tab
                   </p>
                 </div>
               </button>
