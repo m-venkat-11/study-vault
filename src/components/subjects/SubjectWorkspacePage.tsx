@@ -6,7 +6,7 @@ import {
   ExternalLink,
   Eye,
   Plus,
-  Smartphone,
+  Share2,
   Star,
   Trash2,
   X,
@@ -161,10 +161,22 @@ export function SubjectWorkspacePage({
         showToast({ kind: 'error', title: 'File not available' });
         return;
       }
-      const fileUrl = URL.createObjectURL(blob);
-      window.open(fileUrl, '_blank');
+      const pdfBlob =
+        res.resourceType === 'pdf' && blob.type !== 'application/pdf'
+          ? new Blob([blob], { type: 'application/pdf' })
+          : blob;
+      const fileUrl = URL.createObjectURL(pdfBlob);
+      const a = document.createElement('a');
+      a.href = fileUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
+      setDocActionResource(null);
     } catch {
-      showToast({ kind: 'error', title: 'Could not open file' });
+      showToast({ kind: 'error', title: 'Could not open file in browser' });
     }
   };
 
@@ -182,8 +194,12 @@ export function SubjectWorkspacePage({
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-      showToast({ kind: 'success', title: 'Download started' });
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      showToast({
+        kind: 'success',
+        title: 'Download started',
+        description: 'Tap "Open" in your phone notification to view in Drive PDF Viewer or Files',
+      });
     } catch {
       showToast({ kind: 'error', title: 'Failed to download file' });
     }
@@ -411,24 +427,23 @@ export function SubjectWorkspacePage({
               </button>
             </div>
 
-            {/* The 3 Options */}
+            {/* The Options */}
             <div className="mt-4 space-y-2.5 text-xs">
-              {/* Option 1: Mobile Native Apps (Drive, Files, Acrobat) */}
+              {/* Option 1: Open in Browser Tab / Native Viewer */}
               <button
                 type="button"
-                disabled={openingApp}
-                onClick={() => void handleOpenWithApps(docActionResource)}
+                onClick={() => void handleOpenInTab(docActionResource)}
                 className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-indigo-400/30 bg-indigo-500/15 p-3.5 text-left font-medium text-white hover:bg-indigo-500/25 active:scale-[0.99]"
               >
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/30 text-indigo-200">
-                  <Smartphone className="h-5 w-5" />
+                  <ExternalLink className="h-5 w-5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-indigo-100">
-                    {openingApp ? 'Opening Apps...' : '1. Open with Phone Apps'}
+                    1. Open in Browser / Native Viewer
                   </p>
                   <p className="mt-0.5 text-[11px] text-indigo-200/80">
-                    Google Drive, Files, Adobe Acrobat, or system viewer
+                    Direct view in Chrome&apos;s full-screen PDF reader (no upload needed)
                   </p>
                 </div>
               </button>
@@ -447,7 +462,7 @@ export function SubjectWorkspacePage({
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm text-white">
-                    2. StudyVault Viewer
+                    2. Preview in StudyVault
                   </p>
                   <p className="mt-0.5 text-[11px] text-[var(--sv-text-muted)]">
                     Smooth continuous Google Drive-style reader with zoom & full-screen
@@ -472,7 +487,27 @@ export function SubjectWorkspacePage({
                     3. Download File
                   </p>
                   <p className="mt-0.5 text-[11px] text-[var(--sv-text-muted)]">
-                    Save a copy directly to your phone or computer storage
+                    Save to phone storage (tap &ldquo;Open&rdquo; in Chrome to launch Drive PDF Viewer)
+                  </p>
+                </div>
+              </button>
+
+              {/* Option 4: Share / Upload to Apps (WhatsApp, Drive Upload) */}
+              <button
+                type="button"
+                disabled={openingApp}
+                onClick={() => void handleOpenWithApps(docActionResource)}
+                className="sv-transition flex w-full items-center gap-3.5 rounded-2xl border border-white/10 bg-white/5 p-3.5 text-left font-medium text-[var(--sv-text-secondary)] hover:bg-white/10 hover:text-white active:scale-[0.99]"
+              >
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white">
+                  <Share2 className="h-5 w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-sm text-white">
+                    {openingApp ? 'Opening Share Menu...' : '4. Share / Upload (WhatsApp, Drive)'}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--sv-text-muted)]">
+                    Send file to WhatsApp chat or upload to your Google Drive account
                   </p>
                 </div>
               </button>
