@@ -164,6 +164,24 @@ export const localDb = {
     await db.put('profiles', profile);
   },
 
+  async getScoped<T>(
+    storeName:
+      | 'academicYears'
+      | 'semesters'
+      | 'subjects'
+      | 'resources'
+      | 'tags'
+      | 'tasks'
+      | 'syncQueue'
+      | 'conflicts',
+    uid: string,
+    id: string,
+  ): Promise<T | undefined> {
+    const db = await getDb();
+    const row = await db.get(storeName, scopedKey(uid, id));
+    return row?.data as T | undefined;
+  },
+
   async listScoped<T>(
     storeName:
       | 'academicYears'

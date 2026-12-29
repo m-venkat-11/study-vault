@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { localDb, resetDbConnectionForTests } from '../../db/indexedDb';
 import { buildJsonBackup, buildResourcesCsv, parseBackupJson } from '../exportService';
 import {
@@ -8,7 +8,13 @@ import {
   titleFromFilename,
 } from '../resourceClassifier';
 import { localSearchProvider } from '../searchService';
-import { mergeWithConflictDetection } from '../syncService';
+import {
+  enqueueSyncMutation,
+  formatSyncErrorMessage,
+  mergeWithConflictDetection,
+  processSyncQueue,
+} from '../syncService';
+import { firestoreRepo } from '../firestoreRepository';
 import {
   MAX_UPLOAD_SIZE_BYTES,
   validateAcademicYearInput,
@@ -235,5 +241,113 @@ describe('syncService conflict detection & IndexedDB', () => {
     await localDb.clearAllUserData(uid);
     const afterClear = await localDb.getFileBlob(uid, 'res1');
     expect(afterClear).toBeUndefined();
+  });
+
+  it('formats permission, quota, and network sync errors clearly', () => {
+    expect(formatSyncErrorMessage({ code: 'permission-denied', message: 'Missing permissions' })).toContain(
+      'firebase/firestore.rules',
+    );
+    expect(formatSyncErrorMessage(new Error('RESOURCE_EXHAUSTED: Quota exceeded'))).toContain(
+      '1 GiB total DB limit',
+    );
+    expect(formatSyncErrorMessage(new Error('client is offline'))).toContain('saved locally offline');
+  });
+
+  it('preserves latest local resource metadata during upload-file sync and captures friendly queue errors', async () => {
+    const uid = 'sync-user-1';
+    const initialRes: Resource = {
+      id: 'res_pdf_1',
+      title: 'Initial Name',
+      description: '',
+      resourceType: 'pdf',
+      subjectId: null,
+      semesterId: null,
+      academicYearId: null,
+      unitNumber: null,
+      tags: [],
+      isFavorite: false,
+      displayOrder: 0,
+      originalFilename: 'notes.pdf',
+      mimeType: 'application/pdf',
+      fileSize: 1024,
+      storagePath: null,
+      externalUrl: null,
+      externalDomain: null,
+      thumbnailPath: null,
+      thumbnailUrl: null,
+      noteContent: null,
+      extractedText: '',
+      offlineAvailability: 'pending-upload',
+      pinnedOffline: true,
+      lastViewedAt: null,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    await localDb.putScoped('resources', uid, initialRes);
+    await localDb.putFileBlob({
+      uid,
+      resourceId: initialRes.id,
+      blob: new Blob(['%PDF-1.4'], { type: 'application/pdf' }),
+      filename: 'notes.pdf',
+      mimeType: 'application/pdf',
+      size: 8,
+      updatedAt: 1000,
+    });
+    await enqueueSyncMutation(uid, {
+      id: `upload:${initialRes.id}`,
+      entityType: 'resource',
+      entityId: initialRes.id,
+      operation: 'upload-file',
+      payload: initialRes,
+    });
+
+    // Simulate user updating title & starring while still queued offline
+    await localDb.putScoped('resources', uid, {
+      ...initialRes,
+      title: 'Renamed Notes',
+      isFavorite: true,
+      updatedAt: 2000,
+    });
+
+    const availSpy = vi.spyOn(firestoreRepo, 'isAvailable').mockReturnValue(true);
+    const uploadSpy = vi
+      .spyOn(firestoreRepo, 'uploadResourceBlob')
+      .mockImplementationOnce(() => ({
+        storagePath: `firestore://${uid}/resources/${initialRes.id}/notes.pdf`,
+        task: { cancel: () => {} },
+        promise: Promise.reject(Object.assign(new Error('Missing permissions'), { code: 'permission-denied' })),
+      }))
+      .mockImplementationOnce(() => ({
+        storagePath: `firestore://${uid}/resources/${initialRes.id}/notes.pdf`,
+        task: { cancel: () => {} },
+        promise: Promise.resolve(`firestore://${uid}/resources/${initialRes.id}/notes.pdf`),
+      }));
+    const upsertSpy = vi.spyOn(firestoreRepo, 'upsertResource').mockResolvedValue();
+
+    try {
+      const failResult = await processSyncQueue(uid);
+      expect(failResult.failed).toBe(1);
+      expect(failResult.lastError).toContain('firebase/firestore.rules');
+
+      const retryResult = await processSyncQueue(uid);
+      expect(retryResult).toEqual({ processed: 1, failed: 0, lastError: null });
+      expect(upsertSpy).toHaveBeenCalledWith(
+        uid,
+        expect.objectContaining({
+          id: 'res_pdf_1',
+          title: 'Renamed Notes',
+          isFavorite: true,
+          offlineAvailability: 'cached',
+        }),
+      );
+      const updated = await localDb.getScoped<Resource>('resources', uid, 'res_pdf_1');
+      expect(updated?.offlineAvailability).toBe('cached');
+    } finally {
+      availSpy.mockRestore();
+      uploadSpy.mockRestore();
+      upsertSpy.mockRestore();
+      await localDb.clearAllUserData(uid);
+    }
   });
 });

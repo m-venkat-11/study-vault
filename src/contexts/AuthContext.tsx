@@ -16,6 +16,7 @@ import type { UserPreferences, UserProfile } from '../types/models';
 
 export const LOCAL_WORKSPACE_UID = 'local-workspace';
 const LOCAL_SESSION_KEY = 'studyvault_local_workspace_active';
+export const ACTIVE_VAULT_STORAGE_KEY = 'studyvault_active_vault_id';
 
 const DEFAULT_PREFERENCES: UserPreferences = {
   theme: 'starlight-minimal',
@@ -223,14 +224,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    const currentUid = user?.uid;
     if (authMode === 'firebase' && auth) {
       await signOut(auth);
     }
     localStorage.removeItem(LOCAL_SESSION_KEY);
+    localStorage.removeItem(ACTIVE_VAULT_STORAGE_KEY);
+    if (currentUid) {
+      localStorage.removeItem(`${ACTIVE_VAULT_STORAGE_KEY}_${currentUid}`);
+    }
     setFirebaseUser(null);
     setUser(null);
     setAuthMode('unauthenticated');
-  }, [authMode]);
+  }, [authMode, user?.uid]);
 
   const updateUserProfile = useCallback(
     async (
@@ -280,6 +286,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem(LOCAL_SESSION_KEY);
     }
 
+    localStorage.removeItem(ACTIVE_VAULT_STORAGE_KEY);
+    localStorage.removeItem(`${ACTIVE_VAULT_STORAGE_KEY}_${uid}`);
     setFirebaseUser(null);
     setUser(null);
     setAuthMode('unauthenticated');

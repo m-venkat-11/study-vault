@@ -13,6 +13,7 @@ import {
 } from '../services/resourceClassifier';
 import {
   enqueueSyncMutation,
+  formatSyncErrorMessage,
   mergeWithConflictDetection,
   processSyncQueue,
 } from '../services/syncService';
@@ -34,7 +35,7 @@ import type {
   VaultSharingConfig,
 } from '../types/models';
 import type { StudyVaultBackupPayload } from '../services/exportService';
-import { useAuth } from './AuthContext';
+import { ACTIVE_VAULT_STORAGE_KEY, useAuth } from './AuthContext';
 import { useTheme } from './ThemeContext';
 import { useToast } from './ToastContext';
 
@@ -61,6 +62,7 @@ interface WorkspaceContextValue {
   loadingWorkspace: boolean;
   isOnline: boolean;
   syncState: GlobalSyncState;
+  lastSyncError: string | null;
   pendingSyncCount: number;
   conflicts: SyncConflict[];
   activeUploads: Record<string, ActiveUploadState>;
@@ -178,12 +180,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [syncState, setSyncState] = useState<GlobalSyncState>('local-only');
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [conflicts, setConflicts] = useState<SyncConflict[]>([]);
   const [activeUploads, setActiveUploads] = useState<Record<string, ActiveUploadState>>({});
+
+  const myUid = user?.uid ?? null;
+  const vaultStorageKey = useCallback(
+    (ownerUid: string) => `${ACTIVE_VAULT_STORAGE_KEY}_${ownerUid}`,
+    [],
+  );
+
   const [activeVaultId, setActiveVaultId] = useState<string | null>(() => {
     try {
-      return localStorage.getItem('studyvault_active_vault_id') || null;
+      return myUid ? localStorage.getItem(`${ACTIVE_VAULT_STORAGE_KEY}_${myUid}`) || null : null;
     } catch {
       return null;
     }
@@ -192,13 +202,41 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [availableSharedVaults, setAvailableSharedVaults] = useState<VaultSharingConfig[]>([]);
 
   const uploadCancelRefs = useRef<Record<string, () => void>>({});
+  const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
+  const cloudFetchErrorRef = useRef<string | null>(null);
   const subjectsRef = useRef<Subject[]>([]);
   subjectsRef.current = subjects;
 
-  const myUid = user?.uid ?? null;
   const uid = activeVaultId || myUid;
   const isSharedVaultActive = Boolean(activeVaultId && activeVaultId !== myUid);
   const canUseCloud = authMode === 'firebase' && firestoreRepo.isAvailable();
+
+  // Reset active vault & cancel in-flight uploads whenever signed-in user switches accounts
+  useEffect(() => {
+    Object.values(uploadCancelRefs.current).forEach((cancel) => {
+      try {
+        cancel();
+      } catch {
+        // ignore
+      }
+    });
+    uploadCancelRefs.current = {};
+    uploadChainRef.current = Promise.resolve();
+    cloudFetchErrorRef.current = null;
+    setActiveUploads({});
+    setLastSyncError(null);
+
+    try {
+      localStorage.removeItem(ACTIVE_VAULT_STORAGE_KEY);
+      if (!myUid) {
+        setActiveVaultId(null);
+      } else {
+        setActiveVaultId(localStorage.getItem(vaultStorageKey(myUid)) || null);
+      }
+    } catch {
+      setActiveVaultId(null);
+    }
+  }, [myUid, vaultStorageKey]);
 
   useEffect(() => {
     if (!myUid || !canUseCloud) {
@@ -206,31 +244,76 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setAvailableSharedVaults([]);
       return;
     }
+    let cancelled = false;
     void (async () => {
-      const existing = await firestoreRepo.getVaultSharing(myUid);
-      if (existing) {
-        setVaultSharing(existing);
-      } else {
-        const initialPasscode = `SV-${Math.floor(100000 + Math.random() * 900000)}`;
-        const initialConfig: VaultSharingConfig = {
-          vaultId: myUid,
-          ownerUid: myUid,
-          ownerEmail: user?.email || 'student@studyvault.app',
-          ownerName: user?.displayName || 'Vault Owner',
-          collaborators: [],
-          passcode: initialPasscode,
-          updatedAt: Date.now(),
-        };
-        await firestoreRepo.saveVaultSharing(initialConfig);
-        setVaultSharing(initialConfig);
-      }
+      try {
+        const existing = await firestoreRepo.getVaultSharing(myUid);
+        if (cancelled) return;
+        if (existing) {
+          setVaultSharing(existing);
+        } else {
+          const initialPasscode = `SV-${Math.floor(100000 + Math.random() * 900000)}`;
+          const initialConfig: VaultSharingConfig = {
+            vaultId: myUid,
+            ownerUid: myUid,
+            ownerEmail: user?.email || 'student@studyvault.app',
+            ownerName: user?.displayName || 'Vault Owner',
+            collaborators: [],
+            passcode: initialPasscode,
+            updatedAt: Date.now(),
+          };
+          await firestoreRepo.saveVaultSharing(initialConfig);
+          if (!cancelled) {
+            setVaultSharing(initialConfig);
+          }
+        }
 
-      if (user?.email) {
-        const shared = await firestoreRepo.findVaultsSharedWithEmail(user.email);
-        setAvailableSharedVaults(shared);
+        if (user?.email) {
+          const shared = await firestoreRepo.findVaultsSharedWithEmail(user.email);
+          if (!cancelled) {
+            setAvailableSharedVaults(shared);
+          }
+        }
+      } catch {
+        // Ignore transient offline / rules errors on background sharing setup
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [canUseCloud, myUid, user?.displayName, user?.email]);
+
+  const reconcilePendingUploads = useCallback(async (targetUid: string, localRes?: Resource[]) => {
+    const [resList, queue] = await Promise.all([
+      localRes ? Promise.resolve(localRes) : localDb.listScoped<Resource>('resources', targetUid),
+      localDb.listScoped<SyncQueueItem>('syncQueue', targetUid),
+    ]);
+    const queuedIds = new Set(queue.map((q) => q.entityId));
+
+    for (const res of resList) {
+      if (
+        !res.storagePath &&
+        (res.offlineAvailability === 'pending-upload' || res.offlineAvailability === 'upload-error') &&
+        !queuedIds.has(res.id)
+      ) {
+        const blobRec = await localDb.getFileBlob(targetUid, res.id);
+        if (blobRec) {
+          await enqueueSyncMutation(targetUid, {
+            id: `upload:${res.id}`,
+            entityType: 'resource',
+            entityId: res.id,
+            operation: 'upload-file',
+            payload: res,
+            status: res.offlineAvailability === 'upload-error' ? 'error' : 'pending',
+            errorMessage:
+              res.offlineAvailability === 'upload-error'
+                ? 'Previous upload did not finish — tap Sync to retry.'
+                : undefined,
+          });
+        }
+      }
+    }
+  }, []);
 
   const refreshQueueMetrics = useCallback(async (targetUid: string) => {
     const [queue, storedConflicts] = await Promise.all([
@@ -240,16 +323,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setPendingSyncCount(queue.length);
     setConflicts(storedConflicts);
 
+    const erroredItem = queue.find((q) => q.status === 'error');
+    const errorMsg = erroredItem?.errorMessage || cloudFetchErrorRef.current || null;
+
     if (!canUseCloud) {
       setSyncState('local-only');
+      setLastSyncError(null);
     } else if (!navigator.onLine) {
       setSyncState('offline');
-    } else if (queue.some((q) => q.status === 'error')) {
+      setLastSyncError(null);
+    } else if (erroredItem || cloudFetchErrorRef.current) {
       setSyncState('error');
+      setLastSyncError(errorMsg);
     } else if (queue.length > 0) {
       setSyncState('pending');
+      setLastSyncError(null);
     } else {
       setSyncState('synced');
+      setLastSyncError(null);
     }
   }, [canUseCloud]);
 
@@ -292,13 +383,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         await localDb.bulkPutScoped('tags', uid, localTags);
       }
 
+      if (canUseCloud) {
+        await reconcilePendingUploads(uid, localResources);
+      }
+
       if (canUseCloud && navigator.onLine) {
         try {
           const [remote, queue] = await Promise.all([
             firestoreRepo.fetchWorkspaceSnapshot(uid),
             localDb.listScoped<SyncQueueItem>('syncQueue', uid),
           ]);
+          cloudFetchErrorRef.current = null;
           const pendingIds = new Set(queue.map((q) => q.entityId));
+          for (const res of localResources) {
+            if (!res.storagePath && (res.offlineAvailability === 'pending-upload' || res.offlineAvailability === 'upload-error')) {
+              pendingIds.add(res.id);
+            }
+          }
 
           const mergedYears = mergeWithConflictDetection(localYears, remote.academicYears, pendingIds, 'academicYear');
           const mergedSemesters = mergeWithConflictDetection(localSemesters, remote.semesters, pendingIds, 'semester');
@@ -332,8 +433,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             localDb.bulkPutScoped('tasks', uid, localTasks),
             localDb.bulkPutScoped('conflicts', uid, allConflicts),
           ]);
-        } catch {
-          // Offline or Firestore unavailable — rely on IndexedDB cache
+        } catch (err) {
+          cloudFetchErrorRef.current = navigator.onLine ? formatSyncErrorMessage(err) : null;
         }
       }
 
@@ -370,7 +471,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoadingWorkspace(false);
     }
-  }, [canUseCloud, refreshQueueMetrics, uid, user?.preferences.defaultAcademicYearId, user?.preferences.defaultSemesterId]);
+  }, [canUseCloud, reconcilePendingUploads, refreshQueueMetrics, uid, user?.preferences.defaultAcademicYearId, user?.preferences.defaultSemesterId]);
 
   useEffect(() => {
     if (user?.preferences) {
@@ -389,19 +490,55 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     setSyncState('syncing');
+    await reconcilePendingUploads(uid);
     const result = await processSyncQueue(uid);
+
+    // Also retry workspace profile & snapshot verification if queue succeeded or fetch previously failed
+    if (result.failed === 0 && cloudFetchErrorRef.current) {
+      try {
+        await firestoreRepo.fetchWorkspaceSnapshot(uid);
+        cloudFetchErrorRef.current = null;
+      } catch (err) {
+        cloudFetchErrorRef.current = formatSyncErrorMessage(err);
+      }
+    } else if (result.processed > 0) {
+      cloudFetchErrorRef.current = null;
+    }
+
     const refreshedResources = await localDb.listScoped<Resource>('resources', uid);
     refreshedResources.sort((a, b) => b.createdAt - a.createdAt);
     setResources(refreshedResources);
     await refreshQueueMetrics(uid);
-    if (result.processed > 0) {
+
+    if (result.failed > 0) {
+      showToast({
+        kind: 'error',
+        title: `Sync failed (${result.failed} item${result.failed === 1 ? '' : 's'})`,
+        description: result.lastError || 'Check Firebase rules or internet connection.',
+      });
+    } else if (cloudFetchErrorRef.current) {
+      showToast({
+        kind: 'error',
+        title: 'Cloud access error',
+        description: cloudFetchErrorRef.current,
+      });
+    } else if (result.processed > 0) {
+      setActiveUploads((prev) => {
+        const next = { ...prev };
+        for (const res of refreshedResources) {
+          if (res.offlineAvailability === 'cached' && next[res.id]) {
+            delete next[res.id];
+          }
+        }
+        return next;
+      });
       showToast({
         kind: 'success',
         title: 'Cloud sync complete',
         description: `Synchronized ${result.processed} pending item${result.processed === 1 ? '' : 's'}.`,
       });
     }
-  }, [canUseCloud, refreshQueueMetrics, showToast, uid]);
+  }, [canUseCloud, reconcilePendingUploads, refreshQueueMetrics, showToast, uid]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -470,13 +607,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (navigator.onLine) {
           try {
             await cloudWrite();
-          } catch {
+            cloudFetchErrorRef.current = null;
+          } catch (err) {
             await enqueueSyncMutation(uid, {
               id: `${entityType}:${entity.id}`,
               entityType,
               entityId: entity.id,
               operation: 'upsert',
               payload: entity,
+              status: 'error',
+              errorMessage: formatSyncErrorMessage(err),
             });
           }
         } else {
@@ -761,93 +901,120 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const runCloudBlobUpload = useCallback(
-    async (resource: Resource, blob: Blob, filename: string, mimeType: string) => {
-      if (!uid || !canUseCloud) return;
+    (resource: Resource, blob: Blob, filename: string, mimeType: string) => {
+      if (!uid || !canUseCloud) return Promise.resolve();
 
-      if (!navigator.onLine) {
-        const pendingRes: Resource = { ...resource, offlineAvailability: 'pending-upload' };
-        setResources((prev) => prev.map((r) => (r.id === resource.id ? pendingRes : r)));
-        await localDb.putScoped('resources', uid, pendingRes);
-        await enqueueSyncMutation(uid, {
-          id: `upload:${resource.id}`,
-          entityType: 'resource',
-          entityId: resource.id,
-          operation: 'upload-file',
-          payload: pendingRes,
-        });
-        await refreshQueueMetrics(uid);
-        return;
-      }
+      const executeUpload = async () => {
+        if (!navigator.onLine) {
+          const pendingRes: Resource = { ...resource, offlineAvailability: 'pending-upload' };
+          setResources((prev) => prev.map((r) => (r.id === resource.id ? pendingRes : r)));
+          await localDb.putScoped('resources', uid, pendingRes);
+          await enqueueSyncMutation(uid, {
+            id: `upload:${resource.id}`,
+            entityType: 'resource',
+            entityId: resource.id,
+            operation: 'upload-file',
+            payload: pendingRes,
+          });
+          await refreshQueueMetrics(uid);
+          return;
+        }
 
-      const upload = firestoreRepo.uploadResourceBlob(
-        uid,
-        resource.id,
-        filename,
-        blob,
-        mimeType,
-        (percent) => {
-          setActiveUploads((prev) => ({
-            ...prev,
-            [resource.id]: {
-              resourceId: resource.id,
-              filename,
-              progress: percent,
-              status: 'uploading',
-            },
-          }));
-        },
-      );
-
-      uploadCancelRefs.current[resource.id] = () => upload.task.cancel();
-      setActiveUploads((prev) => ({
-        ...prev,
-        [resource.id]: {
-          resourceId: resource.id,
+        const upload = firestoreRepo.uploadResourceBlob(
+          uid,
+          resource.id,
           filename,
-          progress: 0,
-          status: 'uploading',
-        },
-      }));
+          blob,
+          mimeType,
+          (percent) => {
+            setActiveUploads((prev) => ({
+              ...prev,
+              [resource.id]: {
+                resourceId: resource.id,
+                filename,
+                progress: percent,
+                status: 'uploading',
+              },
+            }));
+          },
+        );
 
-      try {
-        const storagePath = await upload.promise;
-        const syncedResource: Resource = {
-          ...resource,
-          storagePath,
-          offlineAvailability: 'cached',
-          updatedAt: Date.now(),
-        };
-        setResources((prev) => prev.map((r) => (r.id === resource.id ? syncedResource : r)));
-        await localDb.putScoped('resources', uid, syncedResource);
-        await firestoreRepo.upsertResource(uid, syncedResource);
-        setActiveUploads((prev) => {
-          const copy = { ...prev };
-          delete copy[resource.id];
-          return copy;
-        });
-      } catch (err) {
-        const isCancelled = (err as { code?: string })?.code === 'storage/canceled';
-        const failedResource: Resource = {
-          ...resource,
-          offlineAvailability: 'upload-error',
-          updatedAt: Date.now(),
-        };
-        setResources((prev) => prev.map((r) => (r.id === resource.id ? failedResource : r)));
-        await localDb.putScoped('resources', uid, failedResource);
+        uploadCancelRefs.current[resource.id] = () => upload.task.cancel();
         setActiveUploads((prev) => ({
           ...prev,
           [resource.id]: {
             resourceId: resource.id,
             filename,
             progress: 0,
-            status: isCancelled ? 'cancelled' : 'error',
-            errorMessage: isCancelled ? 'Upload cancelled' : 'Upload failed — retry when ready',
+            status: 'uploading',
           },
         }));
-      } finally {
-        delete uploadCancelRefs.current[resource.id];
-        await refreshQueueMetrics(uid);
-      }
+
+        try {
+          const storagePath = await upload.promise;
+          const latestLocal = await localDb.getScoped<Resource>('resources', uid, resource.id);
+          const syncedResource: Resource = {
+            ...(latestLocal ?? resource),
+            storagePath,
+            offlineAvailability: 'cached',
+            updatedAt: Date.now(),
+          };
+          await firestoreRepo.upsertResource(uid, syncedResource);
+          await localDb.putScoped('resources', uid, syncedResource);
+          await localDb.deleteScoped('syncQueue', uid, `upload:${resource.id}`);
+          await localDb.deleteScoped('syncQueue', uid, `resource:${resource.id}`);
+          cloudFetchErrorRef.current = null;
+          setResources((prev) => prev.map((r) => (r.id === resource.id ? syncedResource : r)));
+          setActiveUploads((prev) => {
+            const copy = { ...prev };
+            delete copy[resource.id];
+            return copy;
+          });
+        } catch (err) {
+          const errCode = (err as { code?: string })?.code;
+          const errMsg = err instanceof Error ? err.message : '';
+          const isCancelled = errCode === 'storage/canceled' || errMsg === 'Upload cancelled';
+          const friendlyError = formatSyncErrorMessage(err);
+          const latestLocal = await localDb.getScoped<Resource>('resources', uid, resource.id);
+          const failedResource: Resource = {
+            ...(latestLocal ?? resource),
+            offlineAvailability: isCancelled ? 'local-only' : 'upload-error',
+            updatedAt: Date.now(),
+          };
+          setResources((prev) => prev.map((r) => (r.id === resource.id ? failedResource : r)));
+          await localDb.putScoped('resources', uid, failedResource);
+
+          if (!isCancelled) {
+            await enqueueSyncMutation(uid, {
+              id: `upload:${resource.id}`,
+              entityType: 'resource',
+              entityId: resource.id,
+              operation: 'upload-file',
+              payload: failedResource,
+              status: 'error',
+              errorMessage: friendlyError,
+            });
+          }
+
+          setActiveUploads((prev) => ({
+            ...prev,
+            [resource.id]: {
+              resourceId: resource.id,
+              filename,
+              progress: 0,
+              status: isCancelled ? 'cancelled' : 'error',
+              errorMessage: isCancelled ? 'Upload cancelled' : friendlyError,
+            },
+          }));
+        } finally {
+          delete uploadCancelRefs.current[resource.id];
+          await refreshQueueMetrics(uid);
+        }
+      };
+
+      const queued = uploadChainRef.current.then(executeUpload, executeUpload);
+      uploadChainRef.current = queued;
+      return queued;
     },
     [canUseCloud, refreshQueueMetrics, uid],
   );
@@ -1269,8 +1436,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         await localDb.deleteFileBlob(uid, res.id);
         await localDb.deleteThumbnail(uid, res.id);
         await localDb.deleteScoped('syncQueue', uid, `upload:${res.id}`);
+        await localDb.deleteScoped('syncQueue', uid, `resource:${res.id}`);
 
-        if (canUseCloud) {
+        const existedInCloud = Boolean(
+          res.storagePath ||
+            res.offlineAvailability === 'cached' ||
+            res.offlineAvailability === 'cloud-only',
+        );
+        if (canUseCloud && existedInCloud) {
           if (navigator.onLine) {
             try {
               await firestoreRepo.deleteStorageFile(res.storagePath);
@@ -1565,7 +1738,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!found) {
         return { success: false, error: 'Invalid vault passcode. Check code with vault owner.' };
       }
-      localStorage.setItem('studyvault_active_vault_id', found.vaultId);
+      if (myUid) {
+        localStorage.setItem(vaultStorageKey(myUid), found.vaultId);
+      }
       setActiveVaultId(found.vaultId);
       showToast({
         kind: 'success',
@@ -1574,7 +1749,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
       return { success: true, ownerName: found.ownerName };
     },
-    [canUseCloud, showToast],
+    [canUseCloud, myUid, showToast, vaultStorageKey],
   );
 
   const connectSharedVaultById = useCallback(
@@ -1587,7 +1762,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!found) {
         return { success: false, error: 'Vault not found. Check the Vault ID.' };
       }
-      localStorage.setItem('studyvault_active_vault_id', found.vaultId);
+      if (myUid) {
+        localStorage.setItem(vaultStorageKey(myUid), found.vaultId);
+      }
       setActiveVaultId(found.vaultId);
       showToast({
         kind: 'success',
@@ -1596,18 +1773,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
       return { success: true, ownerName: found.ownerName };
     },
-    [canUseCloud, showToast],
+    [canUseCloud, myUid, showToast, vaultStorageKey],
   );
 
   const switchToMyVault = useCallback(() => {
-    localStorage.removeItem('studyvault_active_vault_id');
+    localStorage.removeItem(ACTIVE_VAULT_STORAGE_KEY);
+    if (myUid) {
+      localStorage.removeItem(vaultStorageKey(myUid));
+    }
     setActiveVaultId(null);
     showToast({
       kind: 'info',
       title: 'Switched to Personal Vault',
       description: 'You are now viewing your own personal library.',
     });
-  }, [showToast]);
+  }, [myUid, showToast, vaultStorageKey]);
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -1624,6 +1804,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       loadingWorkspace,
       isOnline,
       syncState,
+      lastSyncError,
       pendingSyncCount,
       conflicts,
       activeUploads,
@@ -1697,6 +1878,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       importBackupSnapshot,
       isOnline,
       isSharedVaultActive,
+      lastSyncError,
       loadWorkspace,
       loadingWorkspace,
       markResourceViewed,

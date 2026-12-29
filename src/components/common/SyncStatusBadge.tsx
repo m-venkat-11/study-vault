@@ -2,7 +2,7 @@ import { AlertTriangle, Check, Cloud, CloudOff, HardDrive, RefreshCw } from 'luc
 import { useWorkspace } from '../../contexts/WorkspaceContext';
 
 export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
-  const { syncState, pendingSyncCount, conflicts, syncNow } = useWorkspace();
+  const { syncState, lastSyncError, pendingSyncCount, conflicts, syncNow } = useWorkspace();
 
   const config = (() => {
     if (conflicts.length > 0) {
@@ -63,7 +63,9 @@ export function SyncStatusBadge({ compact = false }: { compact?: boolean }) {
       title={
         syncState === 'local-only'
           ? 'Running in Local Browser Mode (IndexedDB)'
-          : `Sync status: ${config.label}. Click to sync now.`
+          : syncState === 'error' && lastSyncError
+            ? `${lastSyncError} Click to retry sync.`
+            : `Sync status: ${config.label}. Click to sync now.`
       }
       className={`sv-transition inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${config.tone}`}
     >

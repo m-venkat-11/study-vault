@@ -37,6 +37,9 @@ export function AppShell({ children, onOpenQuickSave }: AppShellProps) {
     resources,
     activeUploads,
     conflicts,
+    syncState,
+    lastSyncError,
+    syncNow,
     resolveConflict,
     retryFileUpload,
     cancelFileUpload,
@@ -55,7 +58,8 @@ export function AppShell({ children, onOpenQuickSave }: AppShellProps) {
 
   const inboxCount = resources.filter((r) => r.subjectId === null).length;
   const uploadList = Object.values(activeUploads);
-  const attentionCount = uploadList.length + conflicts.length;
+  const hasSyncAlert = syncState === 'error' || Boolean(lastSyncError);
+  const attentionCount = uploadList.length + conflicts.length + (hasSyncAlert ? 1 : 0);
   const activeThemeMeta = THEME_MAP[theme];
 
   useEffect(() => {
@@ -278,6 +282,11 @@ export function AppShell({ children, onOpenQuickSave }: AppShellProps) {
             </form>
 
             <div className="flex items-center gap-2">
+              {syncState !== 'synced' && syncState !== 'local-only' && (
+                <div className="lg:hidden">
+                  <SyncStatusBadge compact />
+                </div>
+              )}
               <div className="hidden lg:block">
                 <SyncStatusBadge />
               </div>
@@ -325,7 +334,26 @@ export function AppShell({ children, onOpenQuickSave }: AppShellProps) {
                       </button>
                     </div>
                     <div className="mt-3 max-h-72 space-y-2.5 overflow-y-auto">
-                      {uploadList.length === 0 && conflicts.length === 0 && (
+                      {hasSyncAlert && (
+                        <div className="rounded-xl border border-rose-400/35 bg-rose-500/15 p-2.5 text-xs text-rose-100">
+                          <div className="flex items-center justify-between gap-2 font-semibold text-rose-200">
+                            <span>Cloud Sync Error</span>
+                            <button
+                              type="button"
+                              onClick={() => void syncNow()}
+                              className="rounded-lg bg-rose-500/25 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-rose-500/40"
+                            >
+                              Retry Sync
+                            </button>
+                          </div>
+                          {lastSyncError && (
+                            <p className="mt-1 leading-relaxed text-[11px] text-rose-100/90">
+                              {lastSyncError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {uploadList.length === 0 && conflicts.length === 0 && !hasSyncAlert && (
                         <p className="py-4 text-center text-xs text-[var(--sv-text-muted)]">
                           No active uploads or sync conflicts.
                         </p>

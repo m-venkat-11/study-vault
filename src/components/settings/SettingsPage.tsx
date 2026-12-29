@@ -62,6 +62,9 @@ export function SettingsPage() {
     resources,
     tags,
     tasks,
+    syncState,
+    lastSyncError,
+    pendingSyncCount,
     createTag,
     deleteTag,
     importBackupSnapshot,
@@ -89,7 +92,10 @@ export function SettingsPage() {
 
   const cloudStorageMetrics = useMemo(() => {
     const TOTAL_SPARK_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB Spark Plan
-    let totalBytes = 0;
+    let rawCloudBytes = 0;
+    let encodedCloudBytes = 0;
+    let pendingLocalBytes = 0;
+    let pendingCount = 0;
     let pdfBytes = 0;
     let pdfCount = 0;
     let imageBytes = 0;
@@ -99,7 +105,22 @@ export function SettingsPage() {
 
     for (const r of resources) {
       const size = r.fileSize || 0;
-      totalBytes += size;
+      const isSyncedToCloud = Boolean(
+        r.storagePath || r.offlineAvailability === 'cached' || r.offlineAvailability === 'cloud-only',
+      );
+      if (isSyncedToCloud) {
+        rawCloudBytes += size;
+        // Binary files chunked in Firestore Base64 occupy ~4/3 of raw size
+        encodedCloudBytes += r.storagePath?.startsWith('firestore://')
+          ? Math.ceil((size * 4) / 3)
+          : size;
+      } else if (
+        r.offlineAvailability === 'pending-upload' ||
+        r.offlineAvailability === 'upload-error'
+      ) {
+        pendingLocalBytes += size;
+        pendingCount++;
+      }
       if (r.resourceType === 'pdf') {
         pdfBytes += size;
         pdfCount++;
@@ -112,13 +133,16 @@ export function SettingsPage() {
       }
     }
 
-    const percentage = Math.min(100, (totalBytes / TOTAL_SPARK_QUOTA_BYTES) * 100);
+    const percentage = Math.min(100, (encodedCloudBytes / TOTAL_SPARK_QUOTA_BYTES) * 100);
     const displayPercent =
-      totalBytes === 0 ? '0%' : percentage < 0.1 ? '< 0.1%' : `${percentage.toFixed(1)}%`;
-    const remainingBytes = Math.max(0, TOTAL_SPARK_QUOTA_BYTES - totalBytes);
+      encodedCloudBytes === 0 ? '0%' : percentage < 0.1 ? '< 0.1%' : `${percentage.toFixed(1)}%`;
+    const remainingBytes = Math.max(0, TOTAL_SPARK_QUOTA_BYTES - encodedCloudBytes);
 
     return {
-      totalBytes,
+      totalBytes: rawCloudBytes,
+      encodedCloudBytes,
+      pendingLocalBytes,
+      pendingCount,
       quotaBytes: TOTAL_SPARK_QUOTA_BYTES,
       percentage,
       displayPercent,
@@ -602,15 +626,51 @@ export function SettingsPage() {
             </div>
           </div>
 
+          {/* Sync Error / Pending Banner */}
+          {(syncState === 'error' || lastSyncError || cloudStorageMetrics.pendingCount > 0) && (
+            <div
+              className={`rounded-2xl border p-3.5 text-xs ${
+                syncState === 'error' || lastSyncError
+                  ? 'border-rose-400/35 bg-rose-500/15 text-rose-100'
+                  : 'border-amber-400/35 bg-amber-500/15 text-amber-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold">
+                  {syncState === 'error' || lastSyncError
+                    ? 'Cloud Sync Error'
+                    : `${cloudStorageMetrics.pendingCount || pendingSyncCount} File(s) Pending Cloud Upload`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/25"
+                >
+                  Retry Sync
+                </button>
+              </div>
+              {lastSyncError && <p className="mt-1.5 text-[11px] leading-relaxed">{lastSyncError}</p>}
+              {cloudStorageMetrics.pendingLocalBytes > 0 && (
+                <p className="mt-1 text-[11px] opacity-90">
+                  Local-only / un-synced files waiting to upload:{' '}
+                  {formatFileSize(cloudStorageMetrics.pendingLocalBytes)} ({cloudStorageMetrics.pendingCount} file
+                  {cloudStorageMetrics.pendingCount === 1 ? '' : 's'})
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Cloud Storage Usage Bar */}
           <div className="space-y-2 rounded-2xl border border-[var(--sv-border-glass)] bg-white/[0.03] p-4">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-white">
-                Used: <strong className="text-sky-300">{formatFileSize(cloudStorageMetrics.totalBytes)}</strong>
+                Synced (this vault):{' '}
+                <strong className="text-sky-300">{formatFileSize(cloudStorageMetrics.encodedCloudBytes)}</strong>
                 <span className="ml-1 text-[var(--sv-text-muted)]">({cloudStorageMetrics.displayPercent})</span>
               </span>
               <span className="text-[var(--sv-text-muted)]">
-                Free: <strong className="text-emerald-300">{formatFileSize(cloudStorageMetrics.remainingBytes)}</strong> of 1.00 GB
+                Vault Est. Free:{' '}
+                <strong className="text-emerald-300">{formatFileSize(cloudStorageMetrics.remainingBytes)}</strong> of 1.00 GB
               </span>
             </div>
 
@@ -622,7 +682,7 @@ export function SettingsPage() {
                     ? 'bg-gradient-to-r from-amber-400 to-rose-500'
                     : 'bg-gradient-to-r from-cyan-400 via-indigo-400 to-emerald-400'
                 }`}
-                style={{ width: `${Math.max(cloudStorageMetrics.percentage, cloudStorageMetrics.totalBytes > 0 ? 1.5 : 0)}%` }}
+                style={{ width: `${Math.max(cloudStorageMetrics.percentage, cloudStorageMetrics.encodedCloudBytes > 0 ? 1.5 : 0)}%` }}
               />
             </div>
 
@@ -638,6 +698,10 @@ export function SettingsPage() {
                 🔗 <strong className="text-white">{cloudStorageMetrics.otherCount}</strong> Notes &amp; Links
               </span>
             </div>
+
+            <p className="text-[10px] leading-relaxed text-[var(--sv-text-muted)] pt-0.5">
+              Note: Firebase Spark&apos;s 1 GB Cloud Firestore storage quota is shared across all email accounts in your Firebase project, and Base64 file storage uses ~1.33× raw file size.
+            </p>
           </div>
 
           {/* Local Device Cache Subtitle */}
