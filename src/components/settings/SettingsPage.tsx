@@ -71,6 +71,7 @@ export function SettingsPage() {
     syncNow,
     vaultSharing,
     availableSharedVaults,
+    projectStorageSummary,
     activeVaultId,
     isSharedVaultActive,
     addCollaborator,
@@ -91,70 +92,30 @@ export function SettingsPage() {
   } | null>(null);
 
   const cloudStorageMetrics = useMemo(() => {
-    const TOTAL_SPARK_QUOTA_BYTES = 1024 * 1024 * 1024; // 1 GB Spark Plan
-    let rawCloudBytes = 0;
-    let encodedCloudBytes = 0;
-    let pendingLocalBytes = 0;
-    let pendingCount = 0;
-    let pdfBytes = 0;
-    let pdfCount = 0;
-    let imageBytes = 0;
-    let imageCount = 0;
-    let otherBytes = 0;
-    let otherCount = 0;
+    const b = projectStorageSummary.currentAccountBreakdown;
+    const totalRaw = projectStorageSummary.totalProjectRawBytes;
+    const totalEncoded = projectStorageSummary.totalProjectEncodedBytes;
+    const rawPercent = projectStorageSummary.rawUsagePercent;
+    const encodedPercent = projectStorageSummary.encodedUsagePercent;
 
-    for (const r of resources) {
-      const size = r.fileSize || 0;
-      const isSyncedToCloud = Boolean(
-        r.storagePath || r.offlineAvailability === 'cached' || r.offlineAvailability === 'cloud-only',
-      );
-      if (isSyncedToCloud) {
-        rawCloudBytes += size;
-        // Binary files chunked in Firestore Base64 occupy ~4/3 of raw size
-        encodedCloudBytes += r.storagePath?.startsWith('firestore://')
-          ? Math.ceil((size * 4) / 3)
-          : size;
-      } else if (
-        r.offlineAvailability === 'pending-upload' ||
-        r.offlineAvailability === 'upload-error'
-      ) {
-        pendingLocalBytes += size;
-        pendingCount++;
-      }
-      if (r.resourceType === 'pdf') {
-        pdfBytes += size;
-        pdfCount++;
-      } else if (r.resourceType === 'image') {
-        imageBytes += size;
-        imageCount++;
-      } else {
-        otherBytes += size;
-        otherCount++;
-      }
-    }
-
-    const percentage = Math.min(100, (encodedCloudBytes / TOTAL_SPARK_QUOTA_BYTES) * 100);
-    const displayPercent =
-      encodedCloudBytes === 0 ? '0%' : percentage < 0.1 ? '< 0.1%' : `${percentage.toFixed(1)}%`;
-    const remainingBytes = Math.max(0, TOTAL_SPARK_QUOTA_BYTES - encodedCloudBytes);
+    const formatPct = (pct: number, bytes: number) =>
+      bytes === 0 ? '0%' : pct < 0.1 ? '< 0.1%' : `${pct.toFixed(1)}%`;
 
     return {
-      totalBytes: rawCloudBytes,
-      encodedCloudBytes,
-      pendingLocalBytes,
-      pendingCount,
-      quotaBytes: TOTAL_SPARK_QUOTA_BYTES,
-      percentage,
-      displayPercent,
-      remainingBytes,
-      pdfBytes,
-      pdfCount,
-      imageBytes,
-      imageCount,
-      otherBytes,
-      otherCount,
+      ...b,
+      ...projectStorageSummary,
+      displayRawPercent: formatPct(rawPercent, totalRaw),
+      displayEncodedPercent: formatPct(encodedPercent, totalEncoded),
+      ownEncodedPercent: Math.min(
+        100,
+        (projectStorageSummary.currentAccountEncodedBytes / projectStorageSummary.quotaBytes) * 100,
+      ),
+      othersEncodedPercent: Math.min(
+        100,
+        (projectStorageSummary.otherAccountsEncodedBytes / projectStorageSummary.quotaBytes) * 100,
+      ),
     };
-  }, [resources]);
+  }, [projectStorageSummary]);
   const [newTagName, setNewTagName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [joinPasscode, setJoinPasscode] = useState('');
@@ -606,7 +567,9 @@ export function SettingsPage() {
               <div>
                 <h2 className="text-base font-semibold">Storage &amp; Usage</h2>
                 <p className="text-[11px] text-[var(--sv-text-muted)]">
-                  1 GB Free Storage on Firebase Spark Plan
+                  {authMode === 'firebase'
+                    ? '1 GB Free Shared Pool Across All Accounts (Spark Plan)'
+                    : 'Local Browser Storage Mode (IndexedDB)'}
                 </p>
               </div>
             </div>
@@ -661,38 +624,88 @@ export function SettingsPage() {
           )}
 
           {/* Cloud Storage Usage Bar */}
-          <div className="space-y-2 rounded-2xl border border-[var(--sv-border-glass)] bg-white/[0.03] p-4">
-            <div className="flex items-center justify-between text-xs">
+          <div className="space-y-2.5 rounded-2xl border border-[var(--sv-border-glass)] bg-white/[0.03] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-medium text-white">
-                Synced (this vault):{' '}
-                <strong className="text-sky-300">{formatFileSize(cloudStorageMetrics.encodedCloudBytes)}</strong>
-                <span className="ml-1 text-[var(--sv-text-muted)]">({cloudStorageMetrics.displayPercent})</span>
+                {authMode === 'firebase' ? 'All Accounts Files:' : 'Local Files:'}{' '}
+                <strong className="text-sky-300">
+                  {formatFileSize(cloudStorageMetrics.totalProjectRawBytes) || '0 B'}
+                </strong>
+                <span className="ml-1 text-[var(--sv-text-muted)]">
+                  ({cloudStorageMetrics.displayRawPercent})
+                </span>
               </span>
               <span className="text-[var(--sv-text-muted)]">
-                Vault Est. Free:{' '}
-                <strong className="text-emerald-300">{formatFileSize(cloudStorageMetrics.remainingBytes)}</strong> of 1.00 GB
+                Spark DB Free:{' '}
+                <strong className="text-emerald-300">
+                  {formatFileSize(cloudStorageMetrics.remainingEncodedBytes) || '0 B'}
+                </strong>{' '}
+                of 1.00 GB
               </span>
             </div>
 
-            {/* Visual Progress Bar */}
-            <div className="h-3 w-full overflow-hidden rounded-full border border-white/10 bg-black/40 p-0.5">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
-                  cloudStorageMetrics.percentage > 85
-                    ? 'bg-gradient-to-r from-amber-400 to-rose-500'
-                    : 'bg-gradient-to-r from-cyan-400 via-indigo-400 to-emerald-400'
-                }`}
-                style={{ width: `${Math.max(cloudStorageMetrics.percentage, cloudStorageMetrics.encodedCloudBytes > 0 ? 1.5 : 0)}%` }}
-              />
+            {/* Segmented Visual Progress Bar (This Account + Other Accounts in same 1 GB Pool) */}
+            <div className="flex h-3 w-full overflow-hidden rounded-full border border-white/10 bg-black/40 p-0.5">
+              {cloudStorageMetrics.currentAccountEncodedBytes > 0 && (
+                <div
+                  title={`This account: ${formatFileSize(cloudStorageMetrics.currentAccountRawBytes)} files (~${formatFileSize(cloudStorageMetrics.currentAccountEncodedBytes)} in Firestore)`}
+                  className={`h-full transition-all duration-500 ${
+                    cloudStorageMetrics.otherAccountsEncodedBytes > 0 ? 'rounded-l-full' : 'rounded-full'
+                  } ${
+                    cloudStorageMetrics.encodedUsagePercent > 85
+                      ? 'bg-gradient-to-r from-amber-400 to-rose-500'
+                      : 'bg-gradient-to-r from-cyan-400 to-indigo-400'
+                  }`}
+                  style={{ width: `${Math.max(cloudStorageMetrics.ownEncodedPercent, 1.5)}%` }}
+                />
+              )}
+              {cloudStorageMetrics.otherAccountsEncodedBytes > 0 && (
+                <div
+                  title={`Other account(s): ${formatFileSize(cloudStorageMetrics.otherAccountsRawBytes)} files (~${formatFileSize(cloudStorageMetrics.otherAccountsEncodedBytes)} in Firestore)`}
+                  className={`h-full bg-gradient-to-r from-violet-400 to-fuchsia-400 transition-all duration-500 ${
+                    cloudStorageMetrics.currentAccountEncodedBytes > 0 ? 'rounded-r-full' : 'rounded-full'
+                  }`}
+                  style={{ width: `${Math.max(cloudStorageMetrics.othersEncodedPercent, 1.5)}%` }}
+                />
+              )}
             </div>
 
-            {/* Storage Breakdown Tags */}
-            <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
+            {/* Per-Account Share Summary on Shared 1 GB Firebase Project Pool */}
+            {authMode === 'firebase' && (
+              <div className="grid grid-cols-1 gap-1.5 rounded-xl bg-black/25 p-2.5 text-[11px] sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[var(--sv-text-secondary)]">
+                    <span className="h-2 w-2 rounded-full bg-cyan-400" />
+                    <span>This Account ({user?.email || 'current'}):</span>
+                  </span>
+                  <strong className="text-white">
+                    {formatFileSize(cloudStorageMetrics.currentAccountRawBytes) || '0 B'}
+                  </strong>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[var(--sv-text-secondary)]">
+                    <span className="h-2 w-2 rounded-full bg-violet-400" />
+                    <span>
+                      Other Account{cloudStorageMetrics.otherAccountCount === 1 ? '' : 's'} (
+                      {cloudStorageMetrics.otherAccountCount}):
+                    </span>
+                  </span>
+                  <strong className="text-white">
+                    {formatFileSize(cloudStorageMetrics.otherAccountsRawBytes) || '0 B'}
+                  </strong>
+                </div>
+              </div>
+            )}
+
+            {/* Storage Breakdown Tags (This Vault) */}
+            <div className="flex flex-wrap gap-2 pt-0.5 text-[11px]">
               <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-[var(--sv-text-secondary)]">
-                📄 <strong className="text-white">{cloudStorageMetrics.pdfCount}</strong> PDFs ({formatFileSize(cloudStorageMetrics.pdfBytes)})
+                📄 <strong className="text-white">{cloudStorageMetrics.pdfCount}</strong> PDFs (
+                {formatFileSize(cloudStorageMetrics.pdfBytes) || '0 B'})
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-[var(--sv-text-secondary)]">
-                🖼️ <strong className="text-white">{cloudStorageMetrics.imageCount}</strong> Photos ({formatFileSize(cloudStorageMetrics.imageBytes)})
+                🖼️ <strong className="text-white">{cloudStorageMetrics.imageCount}</strong> Photos (
+                {formatFileSize(cloudStorageMetrics.imageBytes) || '0 B'})
               </span>
               <span className="inline-flex items-center gap-1 rounded-lg bg-white/5 px-2.5 py-1 text-[var(--sv-text-secondary)]">
                 🔗 <strong className="text-white">{cloudStorageMetrics.otherCount}</strong> Notes &amp; Links
@@ -700,7 +713,20 @@ export function SettingsPage() {
             </div>
 
             <p className="text-[10px] leading-relaxed text-[var(--sv-text-muted)] pt-0.5">
-              Note: Firebase Spark&apos;s 1 GB Cloud Firestore storage quota is shared across all email accounts in your Firebase project, and Base64 file storage uses ~1.33× raw file size.
+              Firebase Spark gives <strong>1.00 GB total across all Gmail accounts</strong> on this project (not 1 GB per email).{' '}
+              {cloudStorageMetrics.totalProjectEncodedBytes > 0 && (
+                <>
+                  Cloud DB footprint: ~{formatFileSize(cloudStorageMetrics.totalProjectEncodedBytes)} (
+                  {cloudStorageMetrics.displayEncodedPercent}) because Base64 chunks add ~33%.
+                </>
+              )}
+              {cloudStorageMetrics.unreportedOtherAccountCount > 0 && (
+                <>
+                  {' '}
+                  ({cloudStorageMetrics.unreportedOtherAccountCount} other account
+                  {cloudStorageMetrics.unreportedOtherAccountCount === 1 ? ' has' : 's have'} not opened this updated meter yet — sign into it once to sync its exact size across devices.)
+                </>
+              )}
             </p>
           </div>
 

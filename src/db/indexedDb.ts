@@ -361,6 +361,12 @@ export const localDb = {
     }
   },
 
+  async listAllResourcesWithUid(): Promise<Array<{ uid: string; data: Resource }>> {
+    const db = await getDb();
+    const rows = await db.getAll('resources');
+    return rows.map((row) => ({ uid: row.uid, data: row.data }));
+  },
+
   async listShareHandoffs(): Promise<ShareHandoffRecord[]> {
     const db = await getDb();
     return db.getAll('shareHandoff');

@@ -17,6 +17,11 @@ import {
   mergeWithConflictDetection,
   processSyncQueue,
 } from '../services/syncService';
+import {
+  aggregateProjectStorageUsage,
+  computeAccountStorageUsage,
+  type ProjectStorageSummary,
+} from '../services/storageMetrics';
 import { assertValidEntity, MAX_UPLOAD_SIZE_BYTES, sanitizeText } from '../services/validation';
 import { generateSeedData } from '../services/seedAcademicData';
 import { DEFAULT_TAG_NAMES } from '../styles/themeCatalog';
@@ -148,6 +153,7 @@ interface WorkspaceContextValue {
   // Vault Sharing & Multi-User Collaboration
   vaultSharing: VaultSharingConfig | null;
   availableSharedVaults: VaultSharingConfig[];
+  projectStorageSummary: ProjectStorageSummary;
   activeVaultId: string | null;
   isSharedVaultActive: boolean;
   addCollaborator: (email: string) => Promise<void>;
@@ -201,6 +207,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   });
   const [vaultSharing, setVaultSharing] = useState<VaultSharingConfig | null>(null);
   const [availableSharedVaults, setAvailableSharedVaults] = useState<VaultSharingConfig[]>([]);
+  const [cloudVaultsList, setCloudVaultsList] = useState<VaultSharingConfig[]>([]);
+  const [localResourcesByUid, setLocalResourcesByUid] = useState<Map<string, Resource[]>>(
+    () => new Map(),
+  );
 
   const uploadCancelRefs = useRef<Record<string, () => void>>({});
   const uploadChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -243,13 +253,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     if (!myUid || !canUseCloud) {
       setVaultSharing(null);
       setAvailableSharedVaults([]);
+      setCloudVaultsList([]);
       return;
     }
     let cancelled = false;
     void (async () => {
       try {
-        const existing = await firestoreRepo.getVaultSharing(myUid);
+        const [existing, allVaults] = await Promise.all([
+          firestoreRepo.getVaultSharing(myUid),
+          firestoreRepo.listAllVaultSharing(),
+        ]);
         if (cancelled) return;
+        let currentConfig = existing;
         if (existing) {
           setVaultSharing(existing);
         } else {
@@ -265,8 +280,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           };
           await firestoreRepo.saveVaultSharing(initialConfig);
           if (!cancelled) {
+            currentConfig = initialConfig;
             setVaultSharing(initialConfig);
           }
+        }
+
+        if (!cancelled) {
+          const mergedVaults = currentConfig
+            ? [...allVaults.filter((v) => v.vaultId !== currentConfig!.vaultId), currentConfig]
+            : allVaults;
+          setCloudVaultsList(mergedVaults);
         }
 
         if (user?.email) {
@@ -283,6 +306,83 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, [canUseCloud, myUid, user?.displayName, user?.email]);
+
+  const refreshLocalStorageMap = useCallback(async () => {
+    try {
+      const allRows = await localDb.listAllResourcesWithUid();
+      const map = new Map<string, Resource[]>();
+      for (const row of allRows) {
+        const list = map.get(row.uid);
+        if (list) list.push(row.data);
+        else map.set(row.uid, [row.data]);
+      }
+      setLocalResourcesByUid(map);
+    } catch {
+      // Ignore if IndexedDB unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshLocalStorageMap();
+  }, [refreshLocalStorageMap, resources, myUid, uid]);
+
+  // Publish live storage usage of signed-in user's own vault so every device/account sees shared Spark total
+  useEffect(() => {
+    if (!myUid || !canUseCloud || isSharedVaultActive || loadingWorkspace || !vaultSharing) {
+      return;
+    }
+    const ownStats = computeAccountStorageUsage(resources);
+    const prev = vaultSharing.storageUsage;
+    if (
+      prev &&
+      prev.rawBytes === ownStats.rawCloudBytes &&
+      prev.encodedBytes === ownStats.encodedCloudBytes &&
+      prev.resourceCount === ownStats.syncedResourceCount
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (!navigator.onLine) return;
+      const updatedConfig: VaultSharingConfig = {
+        ...vaultSharing,
+        storageUsage: {
+          rawBytes: ownStats.rawCloudBytes,
+          encodedBytes: ownStats.encodedCloudBytes,
+          resourceCount: ownStats.syncedResourceCount,
+          updatedAt: Date.now(),
+        },
+        updatedAt: Date.now(),
+      };
+      void firestoreRepo
+        .saveVaultSharing(updatedConfig)
+        .then(() => {
+          setVaultSharing(updatedConfig);
+          setCloudVaultsList((curr) => [
+            ...curr.filter((v) => v.vaultId !== updatedConfig.vaultId),
+            updatedConfig,
+          ]);
+        })
+        .catch(() => {
+          // Non-blocking background meter update
+        });
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [canUseCloud, isSharedVaultActive, loadingWorkspace, myUid, resources, vaultSharing]);
+
+  const projectStorageSummary = useMemo(
+    () =>
+      aggregateProjectStorageUsage({
+        myUid,
+        activeUid: uid,
+        activeResources: resources,
+        cloudVaults: cloudVaultsList,
+        localResourcesByUid,
+        isLocalOnlyMode: !canUseCloud,
+      }),
+    [canUseCloud, cloudVaultsList, localResourcesByUid, myUid, resources, uid],
+  );
 
   const reconcilePendingUploads = useCallback(async (targetUid: string, localRes?: Resource[]) => {
     const [resList, queue] = await Promise.all([
@@ -509,6 +609,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const refreshedResources = await localDb.listScoped<Resource>('resources', uid);
     refreshedResources.sort((a, b) => b.createdAt - a.createdAt);
     setResources(refreshedResources);
+    await refreshLocalStorageMap();
+    const freshVaults = await firestoreRepo.listAllVaultSharing().catch(() => []);
+    if (freshVaults.length > 0) {
+      setCloudVaultsList(freshVaults);
+    }
     await refreshQueueMetrics(uid);
 
     if (result.failed > 0) {
@@ -1857,6 +1962,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       reloadLocalState: loadWorkspace,
       vaultSharing,
       availableSharedVaults,
+      projectStorageSummary,
       activeVaultId,
       isSharedVaultActive,
       addCollaborator,
@@ -1927,6 +2033,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       uploadFiles,
       vaultSharing,
       availableSharedVaults,
+      projectStorageSummary,
     ],
   );
 

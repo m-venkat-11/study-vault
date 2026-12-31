@@ -410,8 +410,19 @@ export const firestoreRepo = {
     for (const task of snap.tasks) {
       batch.delete(doc(db, 'users', uid, 'tasks', task.id));
     }
+    batch.delete(doc(db, 'vault_sharing', uid));
     batch.delete(doc(db, 'users', uid));
     await batch.commit();
+  },
+
+  async listAllVaultSharing(): Promise<VaultSharingConfig[]> {
+    if (!db) return [];
+    try {
+      const snap = await getDocs(collection(db, 'vault_sharing'));
+      return snap.docs.map((d) => normalizeDoc<VaultSharingConfig>(d.data()));
+    } catch {
+      return [];
+    }
   },
 
   async getVaultSharing(vaultId: string): Promise<VaultSharingConfig | null> {

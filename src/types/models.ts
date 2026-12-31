@@ -216,6 +216,13 @@ export interface VaultCollaborator {
   displayName?: string;
 }
 
+export interface VaultStorageUsage {
+  rawBytes: number;
+  encodedBytes: number;
+  resourceCount: number;
+  updatedAt: number;
+}
+
 export interface VaultSharingConfig {
   vaultId: string;
   ownerUid: string;
@@ -223,5 +230,6 @@ export interface VaultSharingConfig {
   ownerName: string;
   collaborators: VaultCollaborator[];
   passcode: string;
+  storageUsage?: VaultStorageUsage;
   updatedAt: number;
 }

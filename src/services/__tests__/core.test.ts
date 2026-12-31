@@ -22,12 +22,17 @@ import {
   organizeResources,
 } from '../resourcePresentation';
 import {
+  aggregateProjectStorageUsage,
+  computeAccountStorageUsage,
+  SPARK_TOTAL_QUOTA_BYTES,
+} from '../storageMetrics';
+import {
   MAX_UPLOAD_SIZE_BYTES,
   validateAcademicYearInput,
   validateResourceRecord,
   validateSubjectInput,
 } from '../validation';
-import type { AcademicYear, Resource, Semester, Subject } from '../../types/models';
+import type { AcademicYear, Resource, Semester, Subject, VaultSharingConfig } from '../../types/models';
 
 describe('resourceClassifier', () => {
   it('detects file types from extensions and MIME types', () => {
@@ -458,5 +463,106 @@ describe('resourcePresentation sorting, pinning & date-wise grouping', () => {
     expect(counts.pinned).toBe(1);
     expect(counts.pdf).toBe(3);
     expect(counts.note).toBe(1);
+  });
+});
+
+describe('storageMetrics shared Firebase project quota aggregation', () => {
+  const mkCloudResource = (id: string, fileSize: number, synced = true): Resource => ({
+    id,
+    title: id,
+    description: '',
+    resourceType: 'pdf',
+    subjectId: 'sub1',
+    semesterId: 'sem1',
+    academicYearId: 'yr1',
+    unitNumber: null,
+    tags: [],
+    isFavorite: false,
+    displayOrder: 0,
+    originalFilename: `${id}.pdf`,
+    mimeType: 'application/pdf',
+    fileSize,
+    storagePath: synced ? `firestore://uid/resources/${id}/${id}.pdf` : null,
+    externalUrl: null,
+    externalDomain: null,
+    thumbnailPath: null,
+    thumbnailUrl: null,
+    noteContent: null,
+    extractedText: '',
+    offlineAvailability: synced ? 'cached' : 'pending-upload',
+    pinnedOffline: true,
+    lastViewedAt: null,
+    createdAt: 1000,
+    updatedAt: 1000,
+  });
+
+  it('aggregates storage across multiple Gmail accounts into the single 1 GB Spark pool without double counting', () => {
+    const mb = 1024 * 1024;
+    const mail1Uid = 'uid_mail_1';
+    const mail2Uid = 'uid_mail_2';
+
+    const mail2ActiveResources = [
+      mkCloudResource('m2_pdf', 30 * mb, true),
+      mkCloudResource('m2_pending', 10 * mb, false),
+    ];
+
+    const mail1LocalCached = [mkCloudResource('m1_pdf', 110 * mb, true)];
+
+    const cloudVaults: VaultSharingConfig[] = [
+      {
+        vaultId: mail1Uid,
+        ownerUid: mail1Uid,
+        ownerEmail: 'first@gmail.com',
+        ownerName: 'First',
+        collaborators: [],
+        passcode: 'SV-111111',
+        updatedAt: 1000,
+      },
+      {
+        vaultId: mail2Uid,
+        ownerUid: mail2Uid,
+        ownerEmail: 'second@gmail.com',
+        ownerName: 'Second',
+        collaborators: [],
+        passcode: 'SV-222222',
+        storageUsage: {
+          rawBytes: 30 * mb,
+          encodedBytes: Math.ceil((30 * mb * 4) / 3),
+          resourceCount: 1,
+          updatedAt: 1000,
+        },
+        updatedAt: 1000,
+      },
+    ];
+
+    const localMap = new Map<string, Resource[]>([
+      [mail1Uid, mail1LocalCached],
+      [mail2Uid, mail2ActiveResources],
+    ]);
+
+    const summary = aggregateProjectStorageUsage({
+      myUid: mail2Uid,
+      activeUid: mail2Uid,
+      activeResources: mail2ActiveResources,
+      cloudVaults,
+      localResourcesByUid: localMap,
+    });
+
+    expect(summary.currentAccountRawBytes).toBe(30 * mb);
+    expect(summary.otherAccountsRawBytes).toBe(110 * mb);
+    expect(summary.totalProjectRawBytes).toBe(140 * mb);
+    expect(summary.otherAccountCount).toBe(1);
+    expect(summary.currentAccountBreakdown.pendingLocalBytes).toBe(10 * mb);
+    expect(summary.totalProjectEncodedBytes).toBe(
+      Math.ceil((30 * mb * 4) / 3) + Math.ceil((110 * mb * 4) / 3),
+    );
+    expect(summary.remainingEncodedBytes).toBe(
+      SPARK_TOTAL_QUOTA_BYTES - summary.totalProjectEncodedBytes,
+    );
+
+    const ownStats = computeAccountStorageUsage(mail2ActiveResources);
+    expect(ownStats.syncedResourceCount).toBe(1);
+    expect(ownStats.pendingCount).toBe(1);
+    expect(ownStats.pdfBytes).toBe(40 * mb);
   });
 });
