@@ -16,6 +16,12 @@ import {
 } from '../syncService';
 import { firestoreRepo } from '../firestoreRepository';
 import {
+  formatDateGroupLabel,
+  formatLocalDateKey,
+  getResourceCategoryCounts,
+  organizeResources,
+} from '../resourcePresentation';
+import {
   MAX_UPLOAD_SIZE_BYTES,
   validateAcademicYearInput,
   validateResourceRecord,
@@ -349,5 +355,108 @@ describe('syncService conflict detection & IndexedDB', () => {
       upsertSpy.mockRestore();
       await localDb.clearAllUserData(uid);
     }
+  });
+});
+
+describe('resourcePresentation sorting, pinning & date-wise grouping', () => {
+  const now = new Date(2026, 11, 31, 14, 0, 0).getTime(); // Dec 31, 2026 14:00 local
+  const todayMorning = new Date(2026, 11, 31, 9, 30, 0).getTime();
+  const yesterdayEvening = new Date(2026, 11, 30, 20, 0, 0).getTime();
+  const olderDay = new Date(2026, 11, 25, 11, 0, 0).getTime();
+
+  const mkRes = (overrides: Partial<Resource>): Resource => ({
+    id: 'r',
+    title: 'Sample',
+    description: '',
+    resourceType: 'pdf',
+    subjectId: 'sub1',
+    semesterId: 'sem1',
+    academicYearId: 'yr1',
+    unitNumber: null,
+    tags: [],
+    isFavorite: false,
+    isPinned: false,
+    pinnedAt: null,
+    displayOrder: 0,
+    originalFilename: 'sample.pdf',
+    mimeType: 'application/pdf',
+    fileSize: 1024,
+    storagePath: null,
+    externalUrl: null,
+    externalDomain: null,
+    thumbnailPath: null,
+    thumbnailUrl: null,
+    noteContent: null,
+    extractedText: '',
+    offlineAvailability: 'local-only',
+    pinnedOffline: true,
+    lastViewedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  });
+
+  const sampleList: Resource[] = [
+    mkRes({ id: 'first', title: 'Lecture 1 Intro', createdAt: olderDay }),
+    mkRes({
+      id: 'pinned_mid',
+      title: 'Syllabus Formula Sheet',
+      createdAt: yesterdayEvening,
+      isPinned: true,
+      pinnedAt: yesterdayEvening + 5000,
+    }),
+    mkRes({ id: 'middle', title: 'Lecture 2 Trees', createdAt: yesterdayEvening, resourceType: 'note' }),
+    mkRes({ id: 'latest', title: 'Lecture 3 Graphs', createdAt: todayMorning }),
+  ];
+
+  it('orders first-added vs last-added while keeping pinned resources at top', () => {
+    const lastAdded = organizeResources(sampleList, { sortMode: 'last-added', nowMs: now });
+    expect(lastAdded.pinned.map((r) => r.id)).toEqual(['pinned_mid']);
+    expect(lastAdded.unpinned.map((r) => r.id)).toEqual(['latest', 'middle', 'first']);
+
+    const firstAdded = organizeResources(sampleList, { sortMode: 'first-added', nowMs: now });
+    expect(firstAdded.pinned.map((r) => r.id)).toEqual(['pinned_mid']);
+    expect(firstAdded.unpinned.map((r) => r.id)).toEqual(['first', 'middle', 'latest']);
+
+    const alpha = organizeResources(sampleList, { sortMode: 'a-to-z', nowMs: now });
+    expect(alpha.unpinned.map((r) => r.title)).toEqual([
+      'Lecture 1 Intro',
+      'Lecture 2 Trees',
+      'Lecture 3 Graphs',
+    ]);
+  });
+
+  it('groups resources cleanly date-wise with Today/Yesterday labels and supports ascending/descending date order & filtering', () => {
+    expect(formatDateGroupLabel(formatLocalDateKey(todayMorning), now)).toContain('Today');
+    expect(formatDateGroupLabel(formatLocalDateKey(yesterdayEvening), now)).toContain('Yesterday');
+
+    const descGroups = organizeResources(sampleList, {
+      sortMode: 'date-wise',
+      dateDirection: 'desc',
+      nowMs: now,
+    });
+    expect(descGroups.pinned).toHaveLength(1);
+    expect(descGroups.dateGroups.map((g) => g.items[0].id)).toEqual(['latest', 'middle', 'first']);
+    expect(descGroups.availableDates).toHaveLength(3);
+
+    const ascGroups = organizeResources(sampleList, {
+      sortMode: 'date-wise',
+      dateDirection: 'asc',
+      nowMs: now,
+    });
+    expect(ascGroups.dateGroups.map((g) => g.items[0].id)).toEqual(['first', 'middle', 'latest']);
+
+    const filteredByDay = organizeResources(sampleList, {
+      sortMode: 'date-wise',
+      dateFilter: formatLocalDateKey(yesterdayEvening),
+      nowMs: now,
+    });
+    expect(filteredByDay.totalFiltered).toBe(2);
+
+    const counts = getResourceCategoryCounts(sampleList);
+    expect(counts.all).toBe(4);
+    expect(counts.pinned).toBe(1);
+    expect(counts.pdf).toBe(3);
+    expect(counts.note).toBe(1);
   });
 });

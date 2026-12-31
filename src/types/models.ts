@@ -111,6 +111,8 @@ export interface Resource {
   unitNumber: number | null;
   tags: string[];
   isFavorite: boolean;
+  isPinned?: boolean;
+  pinnedAt?: number | null;
   displayOrder: number;
   originalFilename: string | null;
   mimeType: string | null;

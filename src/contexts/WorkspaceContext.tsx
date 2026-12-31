@@ -128,6 +128,7 @@ interface WorkspaceContextValue {
     target: { subjectId: string | null; unitNumber?: number | null },
   ) => Promise<void>;
   toggleFavorite: (resourceId: string) => Promise<void>;
+  togglePin: (resourceId: string) => Promise<void>;
   markResourceViewed: (resourceId: string) => Promise<void>;
   retryFileUpload: (resourceId: string) => Promise<void>;
   cancelFileUpload: (resourceId: string) => void;
@@ -1347,6 +1348,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [resources, updateResource],
   );
 
+  const togglePin = useCallback(
+    async (resourceId: string) => {
+      const existing = resources.find((r) => r.id === resourceId);
+      if (!existing) return;
+      const nextPinned = !existing.isPinned;
+      await updateResource(resourceId, {
+        isPinned: nextPinned,
+        pinnedAt: nextPinned ? Date.now() : null,
+      });
+    },
+    [resources, updateResource],
+  );
+
   const markResourceViewed = useCallback(
     async (resourceId: string) => {
       const existing = resources.find((r) => r.id === resourceId);
@@ -1827,6 +1841,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       updateResource,
       moveResources,
       toggleFavorite,
+      togglePin,
       markResourceViewed,
       retryFileUpload,
       cancelFileUpload,
@@ -1903,6 +1918,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       tasks,
       toggleFavorite,
       toggleOfflinePin,
+      togglePin,
       toggleTask,
       updateAcademicYear,
       updateResource,

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  Pin,
   Star,
   Trash2,
   ZoomIn,
@@ -1255,6 +1256,7 @@ export function ResourceViewerModal({
     subjects,
     getResourceBlob,
     toggleFavorite,
+    togglePin,
     markResourceViewed,
     updateResource,
     deleteResources,
@@ -1583,6 +1585,24 @@ export function ResourceViewerModal({
                 <Download className="h-3.5 w-3.5" />
               </button>
             )}
+
+            {/* Pin to top */}
+            <button
+              type="button"
+              onClick={() => void togglePin(liveResource.id)}
+              title={liveResource.isPinned ? 'Unpin from top' : 'Pin to top'}
+              aria-label={liveResource.isPinned ? 'Unpin from top' : 'Pin to top'}
+              className={`rounded-xl border border-[var(--sv-border-glass)] bg-white/5 p-2 ${
+                liveResource.isPinned
+                  ? 'text-sky-300'
+                  : 'text-[var(--sv-text-muted)] hover:bg-white/10'
+              }`}
+            >
+              <Pin
+                className="h-3.5 w-3.5"
+                fill={liveResource.isPinned ? 'currentColor' : 'none'}
+              />
+            </button>
 
             {/* Favorite */}
             <button

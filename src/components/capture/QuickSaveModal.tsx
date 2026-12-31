@@ -30,7 +30,7 @@ interface QuickSaveModalProps {
 
 export function QuickSaveModal({ open, prefill, onClose }: QuickSaveModalProps) {
   const { user } = useAuth();
-  const { subjects, semesters, tags, uploadFiles, saveLinkResource, saveNoteResource, createTag } =
+  const { subjects, semesters, tags, resources, uploadFiles, saveLinkResource, saveNoteResource, createTag } =
     useWorkspace();
   const { showToast } = useToast();
 
@@ -92,6 +92,19 @@ export function QuickSaveModal({ open, prefill, onClose }: QuickSaveModalProps) 
     () => new Map(semesters.map((s) => [s.id, s.name])),
     [semesters],
   );
+
+  const duplicateFilenames = useMemo(() => {
+    if (selectedFiles.length === 0) return [];
+    const targetSubj = subjectId || null;
+    const existingSet = new Set(
+      resources
+        .filter((r) => r.subjectId === targetSubj && r.originalFilename)
+        .map((r) => r.originalFilename!.toLowerCase()),
+    );
+    return selectedFiles
+      .filter((f) => existingSet.has(f.name.toLowerCase()))
+      .map((f) => f.name);
+  }, [resources, selectedFiles, subjectId]);
 
   if (!open) return null;
 
@@ -315,6 +328,17 @@ export function QuickSaveModal({ open, prefill, onClose }: QuickSaveModalProps) 
                     );
                   })}
                 </div>
+              )}
+
+              {duplicateFilenames.length > 0 && (
+                <p className="mt-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100">
+                  Already saved in this destination:{' '}
+                  <strong className="font-semibold">
+                    {duplicateFilenames.slice(0, 2).join(', ')}
+                    {duplicateFilenames.length > 2 ? ` (+${duplicateFilenames.length - 2} more)` : ''}
+                  </strong>
+                  . Saving will keep another copy.
+                </p>
               )}
 
               {selectedFiles.length === 1 && (
